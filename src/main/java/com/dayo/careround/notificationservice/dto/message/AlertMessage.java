@@ -16,6 +16,8 @@ import java.util.UUID;
  * @param severity      CRITICAL | HIGH | INFO
  * @param requiresAck   whether the alert must be acknowledged
  * @param taskPublicId  the care task the alert is about, if any
+ * @param escalationLevel 0 original delivery, 1 charge-nurse copy, 2 admins. ALERT_ESCALATED always goes to the admin
+ *                      topic; for a manual TASK/ROUND escalation alertId and patientId are null
  */
 public record AlertMessage(
         int schemaVersion,
@@ -30,17 +32,20 @@ public record AlertMessage(
         UUID targetUserId,
         String severity,
         Boolean requiresAck,
-        UUID taskPublicId
+        UUID taskPublicId,
+        Integer escalationLevel
 ) {
     public static final int SCHEMA_VERSION = 1;
     public static final String ALERT_RAISED = "ALERT_RAISED";
     public static final String ALERT_RESOLVED = "ALERT_RESOLVED";
     public static final String ALERT_ACKNOWLEDGED = "ALERT_ACKNOWLEDGED";
+    public static final String ALERT_ESCALATED = "ALERT_ESCALATED";
 
     // The message for a stored alert (raised or acknowledged), carrying its routing fields.
     public static AlertMessage of(String kind, Alert alert, Instant occurredAt) {
         return new AlertMessage(SCHEMA_VERSION, kind, alert.getPublicId(), alert.getSourceEventId(), alert.getType().name(),
                 alert.getWardId(), alert.getPatientId(), occurredAt, alert.getAcknowledgedBy(), alert.getTargetUserId(),
-                AlertMapper.severityOf(alert).name(), AlertMapper.requiresAckOf(alert), alert.getTaskPublicId());
+                AlertMapper.severityOf(alert).name(), AlertMapper.requiresAckOf(alert), alert.getTaskPublicId(),
+                alert.levelOrZero());
     }
 }

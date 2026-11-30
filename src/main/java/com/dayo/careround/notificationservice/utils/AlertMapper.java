@@ -13,7 +13,7 @@ public final class AlertMapper {
                 alert.getPublicId(), alert.getType(), alert.getWardId(), alert.getPatientId(), alert.getCreatedAt(),
                 alert.getAcknowledgedBy(), alert.getAcknowledgedAt(), alert.getEscalationState(),
                 alert.getTargetUserId(), severityOf(alert), requiresAckOf(alert), alert.getTaskPublicId(),
-                alert.getAcknowledgedAsAdmin()
+                alert.getAcknowledgedAsAdmin(), alert.levelOrZero()
         );
     }
 

@@ -63,7 +63,7 @@ public class AlertService {
         alertPublisher.publish(new AlertMessage(
                 AlertMessage.SCHEMA_VERSION, AlertMessage.ALERT_RESOLVED, null, sourceEventId,
                 AlertType.PATIENT_EMERGENCY_DECLARED.name(), wardId, event.patientId(),
-                occurredAt(event.occurredAt(), event.resolvedAt()), null, null, AlertSeverity.CRITICAL.name(), null, null));
+                occurredAt(event.occurredAt(), event.resolvedAt()), null, null, AlertSeverity.CRITICAL.name(), null, null, 0));
     }
 
     /**
