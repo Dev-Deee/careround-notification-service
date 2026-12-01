@@ -86,12 +86,19 @@ public class Alert {
     @Column
     private UUID escalatedFrom;
 
-    // The ladder was stopped by an acknowledgement of this alert or of its level-1 copy, and by whom.
+    // The ladder was stopped (an acknowledgement, or the event was handled), by whom and why (StopReason name).
     @Column
     private Instant escalationStoppedAt;
 
     @Column
     private UUID escalationStoppedBy;
+
+    @Column
+    private String escalationStopReason;
+
+    // What the alert was about has been dealt with (emergency resolved, medication given, task completed).
+    @Column
+    private Instant resolvedAt;
 
     public int levelOrZero() {
         return escalationLevel == null ? 0 : escalationLevel;

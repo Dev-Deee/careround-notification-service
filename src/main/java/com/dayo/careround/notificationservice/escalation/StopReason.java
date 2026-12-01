@@ -1,0 +1,19 @@
+package com.dayo.careround.notificationservice.escalation;
+
+// Stored by name in a plain varchar column (no CHECK constraint to widen when a reason is added).
+public enum StopReason {
+    ACKNOWLEDGED("Alert acknowledged"),
+    EMERGENCY_RESOLVED("Emergency resolved"),
+    MEDICATION_ADMINISTERED("Medication administered"),
+    TASK_COMPLETED("Task completed");
+
+    private final String note;
+
+    StopReason(String note) {
+        this.note = note;
+    }
+
+    public String note() {
+        return note;
+    }
+}

@@ -2,7 +2,9 @@ package com.dayo.careround.notificationservice.services;
 
 import com.dayo.careround.notificationservice.dto.event.MedicationAdministeredEvent;
 import com.dayo.careround.notificationservice.dto.event.MedicationOverdueEvent;
+import com.dayo.careround.notificationservice.dto.event.TaskCompletedEvent;
 import com.dayo.careround.notificationservice.dto.event.TaskOverdueEvent;
+import com.dayo.careround.notificationservice.escalation.HandledEventService;
 import com.dayo.careround.notificationservice.data.models.enums.NotificationChannel;
 import com.dayo.careround.notificationservice.dto.event.PatientEmergencyDeclaredEvent;
 import com.dayo.careround.notificationservice.dto.event.PatientEmergencyResolvedEvent;
@@ -31,6 +33,7 @@ public class ClinicalEventConsumer {
     private final NextOfKinClient nextOfKinClient;
     private final NotificationService notificationService;
     private final AlertService alertService;
+    private final HandledEventService handledEventService;
     private final ObjectMapper objectMapper;
 
     @KafkaListener(topics = "PATIENT_REVIEW_COMPLETED", groupId = "notification-service-group")
@@ -64,13 +67,15 @@ public class ClinicalEventConsumer {
         }
     }
 
-    // No SMS and no Alert row: the resolve is only announced to the ward's tablets.
+    // No SMS: announced to the ward's tablets, and stops the emergency alert's escalation.
     @KafkaListener(topics = "PATIENT_EMERGENCY_RESOLVED", groupId = "notification-service-group")
     public void handleEmergencyResolved(ConsumerRecord<String, String> record) throws JsonProcessingException {
         PatientEmergencyResolvedEvent event = objectMapper.readValue(record.value(), PatientEmergencyResolvedEvent.class);
         String key = IdempotencyKeys.fromRecord(record);
         requirePatientId(event.patientId(), "PATIENT_EMERGENCY_RESOLVED", key);
         alertService.announceEmergencyResolved(event, key);
+        handledEventService.emergencyResolved(key, event.resolvedBy(),
+                event.occurredAt() != null ? event.occurredAt() : event.resolvedAt());
     }
 
     // Phase 10a care-task events: in-system alerts only, never SMS/email (FR-12.1, PHI stays in the system).
@@ -95,7 +100,15 @@ public class ClinicalEventConsumer {
         MedicationAdministeredEvent event = objectMapper.readValue(record.value(), MedicationAdministeredEvent.class);
         String key = IdempotencyKeys.fromRecord(record);
         requirePatientId(event.patientId(), "MEDICATION_ADMINISTERED", key);
+        handledEventService.medicationAdministered(event.careTaskPublicId(), event.administeredBy(), event.occurredAt());
         alertService.raiseMedicationAdministered(event, key);
+    }
+
+    @KafkaListener(topics = "TASK_COMPLETED", groupId = "notification-service-group")
+    public void handleTaskCompleted(ConsumerRecord<String, String> record) throws JsonProcessingException {
+        TaskCompletedEvent event = objectMapper.readValue(record.value(), TaskCompletedEvent.class);
+        requirePatientId(event.patientId(), "TASK_COMPLETED", IdempotencyKeys.fromRecord(record));
+        handledEventService.taskCompleted(event.taskPublicId(), event.completedBy(), event.occurredAt());
     }
 
     private void notifyNextOfKin(UUID patientId, String idempotencyKey, String eventType, String messageBody) {

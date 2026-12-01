@@ -6,6 +6,8 @@ import com.dayo.careround.notificationservice.data.models.enums.EscalationState;
 import com.dayo.careround.notificationservice.data.repositories.AlertRepository;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
 import com.dayo.careround.notificationservice.dto.response.AlertResponse;
+import com.dayo.careround.notificationservice.escalation.AlertGroup;
+import com.dayo.careround.notificationservice.escalation.AlertGroups;
 import com.dayo.careround.notificationservice.escalation.EscalationLadder;
 import com.dayo.careround.notificationservice.exception.AlertNotFoundException;
 import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
@@ -36,6 +38,7 @@ public class AlertQueryService {
 
     private final AlertRepository alertRepository;
     private final AlertPublisher alertPublisher;
+    private final AlertGroups alertGroups;
     private final EscalationLadder escalationLadder;
 
     @Transactional(readOnly = true)
@@ -73,16 +76,13 @@ public class AlertQueryService {
      */
     @Transactional
     public AlertResponse acknowledge(UUID alertPublicId, CareRoundPrincipal caller) {
-        Alert alert = alertRepository.findByPublicIdForUpdate(alertPublicId)
-                .orElseThrow(() -> new AlertNotFoundException("No alert with that id"));
-        boolean adminForSomeoneElse = false;
+        AlertGroup group = alertGroups.lock(alertRepository.findSourceEventIdByPublicId(alertPublicId)
+                .orElseThrow(() -> new AlertNotFoundException("No alert with that id")));
+        Alert alert = group.find(alertPublicId).orElseThrow(() -> new AlertNotFoundException("No alert with that id"));
         if (alert.getTargetUserId() != null) {
             // A targeted alert: only its target, or an admin (recorded as acknowledgedAsAdmin and logged).
-            if (!alert.getTargetUserId().equals(caller.userId())) {
-                if (!"ADMIN".equals(caller.role())) {
-                    throw new AccessDeniedException("This alert is addressed to someone else");
-                }
-                adminForSomeoneElse = true;
+            if (!alert.getTargetUserId().equals(caller.userId()) && !"ADMIN".equals(caller.role())) {
+                throw new AccessDeniedException("This alert is addressed to someone else");
             }
         } else {
             // A ward alert. One without a ward (wardUnresolved) can only be acknowledged by an admin.
@@ -93,20 +93,31 @@ public class AlertQueryService {
             return AlertMapper.toResponse(alert);
         }
 
-        alert.setAcknowledgedBy(caller.userId());
         // Postgres keeps microseconds: truncate so this response, the pushed message and every repeat agree.
-        alert.setAcknowledgedAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        markAcknowledged(alert, caller, at);
+        // An original and its level-1 copy are the same alert to two people: acknowledging one acknowledges the other.
+        // Siblings (another recipient's alert for the same event) are not marked; only the ladder stops for them.
+        List<Alert> counterparts = alert.getEscalatedFrom() != null
+                ? group.find(alert.getEscalatedFrom()).stream().toList() : group.copiesOf(alert);
+        counterparts.stream().filter(a -> a.getAcknowledgedAt() == null).forEach(a -> markAcknowledged(a, caller, at));
+        if (AlertMapper.requiresAckOf(alert)) {
+            escalationLadder.onAcknowledged(group, caller.userId(), caller.role());
+        }
+        return AlertMapper.toResponse(alert);
+    }
+
+    private void markAcknowledged(Alert alert, CareRoundPrincipal caller, Instant at) {
+        alert.setAcknowledgedBy(caller.userId());
+        alert.setAcknowledgedAt(at);
         alert.setEscalationState(EscalationState.ACKNOWLEDGE);
-        if (adminForSomeoneElse) {
+        boolean forSomeoneElse = alert.getTargetUserId() != null && !alert.getTargetUserId().equals(caller.userId());
+        if (forSomeoneElse && "ADMIN".equals(caller.role())) {
             alert.setAcknowledgedAsAdmin(true);
             log.info("AUDIT admin {} acknowledged alert {} addressed to {}", caller.userId(), alert.getPublicId(), alert.getTargetUserId());
         }
         alertRepository.save(alert);
-        escalationLadder.onAcknowledged(alert, caller.userId(), caller.role());
-
-        alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_ACKNOWLEDGED, alert, alert.getAcknowledgedAt()));
-
-        return AlertMapper.toResponse(alert);
+        alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_ACKNOWLEDGED, alert, at));
     }
 
     // ADMIN: any ward. DOCTOR/NURSE: only the ward in their token. Everyone else: denied.

@@ -50,6 +50,9 @@ public class Escalation {
     private UUID alertPublicId; // the alert, when targetType is ALERT
 
     @Column
+    private String sourceEvent; // automatic escalations: the source event, without recipient suffixes. One per event.
+
+    @Column
     private UUID wardId;
 
     @Column
@@ -65,5 +68,5 @@ public class Escalation {
     private Boolean automatic; // raised by the ladder, not by a person
 
     @Column
-    private Boolean resolvedAutomatically; // closed because the alert was acknowledged
+    private Boolean resolvedAutomatically; // closed because the alert was acknowledged or its event handled
 }

@@ -15,11 +15,11 @@ import java.util.UUID;
 
 public interface EscalationRepository extends JpaRepository<Escalation, UUID>, JpaSpecificationExecutor<Escalation> {
 
-    boolean existsByAlertPublicIdAndAutomaticTrue(UUID alertPublicId);
+    boolean existsBySourceEventAndAutomaticTrue(String sourceEvent);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select e from Escalation e where e.alertPublicId = :alert and e.automatic = true and e.status = :status")
-    List<Escalation> findAutomaticForUpdate(@Param("alert") UUID alert, @Param("status") EscalationStatus status);
+    @Query("select e from Escalation e where e.sourceEvent = :sourceEvent and e.automatic = true and e.status = :status")
+    List<Escalation> findAutomaticForUpdate(@Param("sourceEvent") String sourceEvent, @Param("status") EscalationStatus status);
 
     // Row lock so a resolve and an automatic resolve cannot both win.
     @Lock(LockModeType.PESSIMISTIC_WRITE)

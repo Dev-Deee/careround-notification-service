@@ -2,14 +2,18 @@ package com.dayo.careround.notificationservice.escalation;
 
 import com.dayo.careround.notificationservice.data.models.Alert;
 import com.dayo.careround.notificationservice.data.models.Escalation;
+import com.dayo.careround.notificationservice.data.models.HandledEvent;
 import com.dayo.careround.notificationservice.data.models.enums.AlertSeverity;
 import com.dayo.careround.notificationservice.data.models.enums.AlertType;
 import com.dayo.careround.notificationservice.data.models.enums.EscalationStatus;
 import com.dayo.careround.notificationservice.data.repositories.AlertRepository;
 import com.dayo.careround.notificationservice.data.repositories.EscalationRepository;
+import com.dayo.careround.notificationservice.data.repositories.HandledEventRepository;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
 import com.dayo.careround.notificationservice.grpc.ChargeNurseClient;
+import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
 import com.dayo.careround.notificationservice.services.AlertPublisher;
+import com.dayo.careround.notificationservice.services.AlertQueryService;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
@@ -29,7 +33,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -82,16 +85,31 @@ class LadderHarness {
     final Map<UUID, Alert> alertRows = new ConcurrentHashMap<>();
     final List<Escalation> escalationRows = new CopyOnWriteArrayList<>();
     final List<AlertMessage> published = new CopyOnWriteArrayList<>();
-    final AtomicInteger failNextSave = new AtomicInteger();
     final EscalationTimer timer = new EscalationTimer(queue, Runnable::run);
-    final EscalationLadder ladder = new EscalationLadder(alerts, escalations, charge, publisher, timer, tx, properties, clock);
+    final HandledEventRepository handledEvents = mock(HandledEventRepository.class, withSettings().stubOnly());
+    final Map<String, HandledEvent> handledRows = new ConcurrentHashMap<>();
+    final AlertGroups groups = new AlertGroups(alerts);
+    final EscalationLadder ladder = new EscalationLadder(alerts, groups, escalations, charge, publisher, timer, tx, properties, clock);
+    final HandledEventService handled = new HandledEventService(handledEvents, alerts, groups, ladder, tx, clock);
+    final AlertQueryService query = new AlertQueryService(alerts, publisher, groups, ladder);
     final EscalationWorker worker = new EscalationWorker(queue, ladder, properties, clock);
 
-    final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID();
+    final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID(), task = UUID.randomUUID();
 
     LadderHarness() {
         when(alerts.findByPublicId(any())).thenAnswer(i -> Optional.ofNullable(alertRows.get(i.<UUID>getArgument(0))));
-        when(alerts.findByPublicIdForUpdate(any())).thenAnswer(i -> Optional.ofNullable(alertRows.get(i.<UUID>getArgument(0))));
+        when(alerts.findSourceEventIdByPublicId(any())).thenAnswer(i -> Optional.ofNullable(alertRows.get(i.<UUID>getArgument(0))).map(Alert::getSourceEventId));
+        when(alerts.lockBySourceEventIds(any())).thenAnswer(i -> alertRows.values().stream()
+                .filter(a -> i.<java.util.Collection<String>>getArgument(0).contains(a.getSourceEventId())).toList());
+        when(alerts.findSourceEventIdsByTask(any(), any())).thenAnswer(i -> alertRows.values().stream()
+                .filter(a -> i.getArgument(0).equals(a.getTaskPublicId()) && i.<java.util.Collection<AlertType>>getArgument(1).contains(a.getType()))
+                .map(Alert::getSourceEventId).toList());
+        when(handledEvents.existsById(any())).thenAnswer(i -> handledRows.containsKey(i.<String>getArgument(0)));
+        when(handledEvents.findById(any())).thenAnswer(i -> Optional.ofNullable(handledRows.get(i.<String>getArgument(0))));
+        when(handledEvents.saveAndFlush(any())).thenAnswer(i -> {
+            handledRows.putIfAbsent(i.<HandledEvent>getArgument(0).getMatchKey(), i.getArgument(0));
+            return i.getArgument(0);
+        });
         when(alerts.findBySourceEventId(any())).thenAnswer(i -> bySource(i.getArgument(0)));
         when(alerts.existsBySourceEventId(any())).thenAnswer(i -> bySource(i.getArgument(0)).isPresent());
         when(alerts.save(any())).thenAnswer(i -> store(i.getArgument(0)));
@@ -105,10 +123,10 @@ class LadderHarness {
             if (!escalationRows.contains(e)) escalationRows.add(e);
             return e;
         });
-        when(escalations.existsByAlertPublicIdAndAutomaticTrue(any())).thenAnswer(i -> escalationRows.stream()
-                .anyMatch(e -> Boolean.TRUE.equals(e.getAutomatic()) && i.getArgument(0).equals(e.getAlertPublicId())));
+        when(escalations.existsBySourceEventAndAutomaticTrue(any())).thenAnswer(i -> escalationRows.stream()
+                .anyMatch(e -> Boolean.TRUE.equals(e.getAutomatic()) && i.getArgument(0).equals(e.getSourceEvent())));
         when(escalations.findAutomaticForUpdate(any(), any())).thenAnswer(i -> escalationRows.stream()
-                .filter(e -> Boolean.TRUE.equals(e.getAutomatic()) && i.getArgument(0).equals(e.getAlertPublicId())
+                .filter(e -> Boolean.TRUE.equals(e.getAutomatic()) && i.getArgument(0).equals(e.getSourceEvent())
                         && e.getStatus() == i.<EscalationStatus>getArgument(1)).toList());
         doAnswer(i -> published.add(i.getArgument(0))).when(publisher).publishAfterCommit(any());
         when(charge.activeChargeNurse(ward)).thenReturn(Optional.of(chargeNurse));
@@ -120,7 +138,6 @@ class LadderHarness {
     }
 
     private Alert store(Alert a) {
-        if (failNextSave.getAndUpdate(n -> Math.max(0, n - 1)) > 0) throw new IllegalStateException("db down");
         alertRows.put(a.getPublicId(), a);
         return a;
     }
@@ -131,7 +148,10 @@ class LadderHarness {
 
     Alert raise(String source, UUID target, boolean requiresAck, UUID wardId) {
         Alert a = new Alert();
-        a.setType(source.startsWith("med") ? AlertType.MEDICATION_OVERDUE : AlertType.PATIENT_EMERGENCY_DECLARED);
+        a.setType(source.startsWith("medication-overdue") ? AlertType.MEDICATION_OVERDUE
+                : source.startsWith("medication-administered") ? AlertType.MEDICATION_ADMINISTERED
+                : source.startsWith("task") ? AlertType.TASK_OVERDUE : AlertType.PATIENT_EMERGENCY_DECLARED);
+        if (!source.startsWith("emergency")) a.setTaskPublicId(task);
         a.setSourceEventId(source);
         a.setWardId(wardId);
         a.setPatientId(UUID.randomUUID());
@@ -144,13 +164,13 @@ class LadderHarness {
 
     Alert wardAlert() { return raise("emergency-declared-1", null, true, ward); }
 
-    // As AlertQueryService does: mark the row, then tell the ladder, in one transaction.
+    // The real acknowledge, in a transaction as its @Transactional proxy would run it.
     void acknowledge(Alert a, UUID actor) {
-        tx.executeWithoutResult(s -> {
-            a.setAcknowledgedBy(actor);
-            a.setAcknowledgedAt(clock.instant());
-            ladder.onAcknowledged(a, actor, "NURSE");
-        });
+        acknowledge(a, new CareRoundPrincipal(actor, "NURSE", null, ward));
+    }
+
+    void acknowledge(Alert a, CareRoundPrincipal who) {
+        tx.executeWithoutResult(s -> query.acknowledge(a.getPublicId(), who));
     }
 
     void tick(long seconds) {

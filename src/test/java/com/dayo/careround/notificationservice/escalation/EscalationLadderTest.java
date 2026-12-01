@@ -122,11 +122,16 @@ class EscalationLadderTest {
     }
 
     @Test
-    void prescribersAlertGoesToANewChargeNurseAfterAHandover() {
+    void aNewChargeNurseAfterAHandoverGetsOneCopyForTheEvent() {
         Alert doctorAlert = h.raise("medication-overdue-1:doctor", h.doctor, true, h.ward);
-        h.raise("medication-overdue-1:charge", UUID.randomUUID(), true, h.ward); // the previous holder got the sibling
+        Alert previous = h.raise("medication-overdue-1:charge", UUID.randomUUID(), true, h.ward); // the previous holder's
         h.tick(90);
         assertThat(doctorAlert.levelOrZero()).isEqualTo(1);
+        assertThat(previous.levelOrZero()).isEqualTo(1);
+        assertThat(h.published(AlertMessage.ALERT_RAISED)).hasSize(1);
+        h.worker.poll();
+        h.worker.reconcile();
+        assertThat(h.escalationRows).isEmpty(); // the sibling does not rush the event to the admins
         assertThat(h.copyOf(doctorAlert).getTargetUserId()).isEqualTo(h.chargeNurse);
     }
 
@@ -156,7 +161,7 @@ class EscalationLadderTest {
         assertThat(h.queue.members).isEmpty();
         h.tick(500);
         h.worker.reconcile();
-        assertThat(h.published).isEmpty();
+        assertThat(h.published).extracting(AlertMessage::kind).containsExactly("ALERT_ACKNOWLEDGED");
         assertThat(h.escalationRows).isEmpty();
         assertThat(a.getEscalationStoppedBy()).isEqualTo(h.nurse);
     }
@@ -181,7 +186,7 @@ class EscalationLadderTest {
         assertThat(h.escalationRows).isEmpty();
         assertThat(a.levelOrZero()).isEqualTo(1);
         assertThat(a.getEscalationStoppedBy()).isEqualTo(h.chargeNurse);
-        assertThat(a.getAcknowledgedAt()).isNull(); // the original itself is not marked acknowledged
+        assertThat(a.getEscalationStopReason()).isEqualTo("ACKNOWLEDGED");
     }
 
     @Test
@@ -238,7 +243,7 @@ class EscalationLadderTest {
         a.setEscalationLevel(1);
         Escalation e = new Escalation();
         e.setAutomatic(true);
-        e.setAlertPublicId(a.getPublicId());
+        e.setSourceEvent(a.getSourceEventId());
         h.escalationRows.add(e);
         h.tick(90);
         assertThat(h.escalationRows).hasSize(1);
