@@ -25,7 +25,7 @@ Kafka record key, and `ALERT_RAISED` is published to the Redis channel `app.aler
 - A redelivered or replayed event finds its `sourceEventId` and creates/publishes nothing.
 - The alert is raised even if the SMS step fails (e.g. patient-service down); the SMS failure is then rethrown so the
   record is still retried / dead-lettered as before.
-- Redis is fire-and-forget (2 s timeout). A failed publish is logged at ERROR and never fails the listener; the Alert
+- Redis is fire-and-forget (500 ms timeouts). A failed publish is logged at ERROR and never fails the listener; the Alert
   row stays and clients recover it from the replay endpoint.
 
 ### Targeted alerts (Phase 10a)
@@ -59,19 +59,23 @@ ALTER TABLE alerts DROP CONSTRAINT IF EXISTS alerts_type_check, ADD CONSTRAINT a
 Message (`schemaVersion: 1`, additive only, ids only):
 
 ```json
-{ "schemaVersion": 1, "kind": "ALERT_RAISED | ALERT_RESOLVED | ALERT_ACKNOWLEDGED",
+{ "schemaVersion": 1, "kind": "ALERT_RAISED | ALERT_RESOLVED | ALERT_ACKNOWLEDGED | ALERT_ESCALATED",
   "alertId": "<Alert.publicId, null for ALERT_RESOLVED>", "eventId": "<Kafka record key>",
   "type": "PATIENT_EMERGENCY_DECLARED", "wardId": "<ward publicId or null>", "patientId": "<patient publicId>",
   "occurredAt": "<ISO-8601>", "acknowledgedBy": "<userId or null>",
   "targetUserId": "<userId or null>", "severity": "CRITICAL | HIGH | INFO", "requiresAck": true,
-  "taskPublicId": "<care task publicId or null>" }
+  "taskPublicId": "<care task publicId or null>", "escalationLevel": 0 }
 ```
+
+`ALERT_ESCALATED` is for admins only and needs a realtime-service that knows it: an older one would route it by
+`wardId` to the ward topic, so deploy realtime-service first. For a manual TASK/ROUND escalation `alertId` and
+`patientId` are null and `type` is `TASK` / `ROUND`.
 
 ## Alert REST (replay and acknowledge)
 
 JWT as in the other services. Responses carry ids and state only (`publicId, type, wardId, patientId, createdAt,
 acknowledgedBy, acknowledgedAt, escalationState, targetUserId, severity, requiresAck, taskPublicId,
-acknowledgedAsAdmin`).
+acknowledgedAsAdmin, escalationLevel`).
 
 | Endpoint | Who | |
 |---|---|---|
@@ -80,7 +84,44 @@ acknowledgedAsAdmin`).
 | `GET /api/v1/alerts/unresolved-ward` | ADMIN | alerts with `wardUnresolved=true`, not acknowledged |
 | `POST /api/v1/alerts/{publicId}/acknowledge` | ward alert: DOCTOR/NURSE of the alert's ward, ADMIN (only ADMIN when it has no ward). Targeted alert: only its target, or ADMIN (stored as `acknowledgedAsAdmin=true`, logged `AUDIT admin …`); anyone else 403. `requiresAck=false` alerts can be acknowledged too (dismiss) | first ack records who/when, `escalationState=ACKNOWLEDGE`, publishes `ALERT_ACKNOWLEDGED`; a repeat returns the original ack and publishes nothing. Unknown → 404 |
 
-Escalation timers (FR-7.3) are not implemented yet.
+## Escalation ladder (FR-7.3)
+
+An alert with `requiresAck=true` that nobody acknowledges climbs:
+
+| Level | When | What |
+|---|---|---|
+| 0 | raised | the original delivery |
+| 1 | `app.escalation.level1-seconds` (90) | a targeted CRITICAL copy to the ward's active charge nurse: `sourceEventId` `<original>:escalation-1`, `escalatedFrom` = the original, `ALERT_RAISED` with `escalationLevel: 1` |
+| 2 | a further `app.escalation.level2-seconds` (90) | an OPEN `Escalation` (automatic) and `ALERT_ESCALATED` to the admin topic (`eventId` `<original>:escalation-2`) |
+
+- **Level 1 is skipped** (level 2 happens when level 1 was due) if the charge nurse is already a recipient (their own
+  alert, or the `:charge` sibling of a medication-overdue `:doctor` alert), nobody holds charge, the ward is unknown,
+  or ward-service does not answer. The last three log WARN.
+- **Acknowledging the original or its level-1 copy stops the ladder** and resolves the OPEN automatic escalation
+  (`resolvedBy` = who acknowledged, `resolvedAutomatically=true`). Acknowledging the copy does not mark the original
+  acknowledged. Manual escalations stay open.
+- Copies never climb a ladder of their own. `requiresAck=false` alerts never escalate.
+- `escalationState`: `PENDING`, `ESCALATED` from level 1, `ACKNOWLEDGE` once acknowledged.
+- **Timer.** Redis ZSET `careround:alert-escalations` (score = due epoch-ms), written after commit on a background
+  thread, so raising an alert never waits on Redis. Polled every `app.escalation.poll-ms` (2000); `ZREM` is the claim
+  and the row lock plus a re-check of `nextEscalationAt` make each step happen once. A failed step is retried after 30 s.
+- **Reconciliation** at startup and every `app.escalation.reconcile-ms` (300000) rebuilds the ZSET from Postgres and
+  runs overdue steps directly (works with Redis down). Both jobs have their own two-thread scheduler.
+- **Backfill guard.** Alerts older than `app.escalation.backfill-max-age-minutes` (60) are not escalated; the count is
+  logged at INFO. A ladder already at level 1 is measured from its next step's due time, so it is not abandoned halfway.
+- All times come from an injected `Clock`.
+- An emergency being resolved, or an overdue task being completed, does **not** stop the ladder; only acknowledging does.
+
+## Escalations REST (FR-8.5, FR-12.2)
+
+| Endpoint | Who | |
+|---|---|---|
+| `POST /api/v1/escalations` `{targetType: ALERT\|TASK\|ROUND, targetId, reason}` | the ward's active charge nurse, ADMIN | 201, OPEN, `ALERT_ESCALATED` to the admin topic. ALERT must exist (404) and its ward is the ward checked. **TASK and ROUND ids are stored unchecked**, with the caller's assigned ward. `reason` required, max 1000; never logged or published |
+| `GET /api/v1/escalations?status&wardId&page&size` | ADMIN all; active charge nurse: those they raised, and those of their ward's alerts | newest first, `{items,page,size,total}`, `size` 20 (max 100) |
+| `PUT /api/v1/escalations/{publicId}/resolve` `{resolutionNote?}` | ADMIN | idempotent: a repeat returns the first resolution. Publishes nothing |
+
+Anyone else 403; ward-service unreachable 503 for nurses. `raisedBy` null = automatic (stored as the nil UUID because
+the column is NOT NULL). Creates, steps and resolves log an `AUDIT` line with ids only.
 
 ## Logging
 
@@ -125,7 +166,7 @@ The `-dlt` topics keep records for Kafka's retention period (7 days by default),
 
 ## Not used yet
 
-`Escalation` and `NotificationTemplate` (and their repositories) are scaffolding for the deferred escalation sweep (FR-7.3) and for templates and language preference. They are not dead code to delete.
+`NotificationTemplate` (and its repository) is scaffolding for templates and language preference. It is not dead code to delete.
 
 ## Postman
 
