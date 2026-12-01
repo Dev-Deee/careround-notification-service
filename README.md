@@ -7,10 +7,11 @@ Kafka consumer that turns CareRound events into notifications. HTTP 8087 (actuat
 | `user.registered` / `user.verification_resent` | Activation email. The link is fetched from auth-service over gRPC; tokens never travel through Kafka. |
 | `PATIENT_EMERGENCY_DECLARED` / `PATIENT_REVIEW_COMPLETED` | SMS (or email) to the patient's primary next-of-kin, with no clinical detail. |
 | `PATIENT_EMERGENCY_DECLARED` | Also saves an `Alert` and publishes `ALERT_RAISED` to Redis for realtime-service (below). |
-| `PATIENT_EMERGENCY_RESOLVED` | No SMS, no row: publishes `ALERT_RESOLVED` to Redis. |
+| `PATIENT_EMERGENCY_RESOLVED` | No SMS: publishes `ALERT_RESOLVED` to Redis and stops the emergency alert's escalation. |
 | `MEDICATION_OVERDUE` | Two **targeted** CRITICAL alerts (must be acknowledged): the prescriber, and the ward's active charge nurse. No SMS/email. |
 | `TASK_OVERDUE` | One HIGH **ward** alert (must be acknowledged). No SMS/email. |
-| `MEDICATION_ADMINISTERED` | One **targeted** INFO alert to the prescriber (`requiresAck=false`). No SMS/email. |
+| `MEDICATION_ADMINISTERED` | One **targeted** INFO alert to the prescriber (`requiresAck=false`), and stops the escalation of the task's overdue alerts. No SMS/email. |
+| `TASK_COMPLETED` | (care-task: a task that had gone OVERDUE completed) Stops the escalation of its `TASK_OVERDUE` alert. No alert, no SMS/email. |
 
 Every notification is recorded in `sent_notifications`, keyed by the Kafka record key (the producer's outbox idempotency key). A redelivered or replayed event is therefore skipped ("already sent") rather than sent twice. Notifications that could not be sent are recorded with status `FAILED`.
 
@@ -25,7 +26,7 @@ Kafka record key, and `ALERT_RAISED` is published to the Redis channel `app.aler
 - A redelivered or replayed event finds its `sourceEventId` and creates/publishes nothing.
 - The alert is raised even if the SMS step fails (e.g. patient-service down); the SMS failure is then rethrown so the
   record is still retried / dead-lettered as before.
-- Redis is fire-and-forget (2 s timeout). A failed publish is logged at ERROR and never fails the listener; the Alert
+- Redis is fire-and-forget (500 ms timeouts). A failed publish is logged at ERROR and never fails the listener; the Alert
   row stays and clients recover it from the replay endpoint.
 
 ### Targeted alerts (Phase 10a)
@@ -59,28 +60,86 @@ ALTER TABLE alerts DROP CONSTRAINT IF EXISTS alerts_type_check, ADD CONSTRAINT a
 Message (`schemaVersion: 1`, additive only, ids only):
 
 ```json
-{ "schemaVersion": 1, "kind": "ALERT_RAISED | ALERT_RESOLVED | ALERT_ACKNOWLEDGED",
-  "alertId": "<Alert.publicId, null for ALERT_RESOLVED>", "eventId": "<Kafka record key>",
+{ "schemaVersion": 1, "kind": "ALERT_RAISED | ALERT_RESOLVED | ALERT_ACKNOWLEDGED | ALERT_ESCALATED",
+  "alertId": "<Alert.publicId; null for the ward-wide ALERT_RESOLVED of an emergency>", "eventId": "<Kafka record key>",
   "type": "PATIENT_EMERGENCY_DECLARED", "wardId": "<ward publicId or null>", "patientId": "<patient publicId>",
   "occurredAt": "<ISO-8601>", "acknowledgedBy": "<userId or null>",
   "targetUserId": "<userId or null>", "severity": "CRITICAL | HIGH | INFO", "requiresAck": true,
-  "taskPublicId": "<care task publicId or null>" }
+  "taskPublicId": "<care task publicId or null>", "escalationLevel": 0 }
 ```
+
+A resolved emergency publishes the ward-wide `ALERT_RESOLVED` as before (`alertId` null, `eventId`
+`emergency-resolved-…`) **and** one per stored alert (`alertId` set, `eventId` = its `sourceEventId`).
+
+`ALERT_ESCALATED` is for admins only and needs a realtime-service that knows it: an older one would route it by
+`wardId` to the ward topic, so deploy realtime-service first. For a manual TASK/ROUND escalation `alertId` and
+`patientId` are null and `type` is `TASK` / `ROUND`.
 
 ## Alert REST (replay and acknowledge)
 
 JWT as in the other services. Responses carry ids and state only (`publicId, type, wardId, patientId, createdAt,
 acknowledgedBy, acknowledgedAt, escalationState, targetUserId, severity, requiresAck, taskPublicId,
-acknowledgedAsAdmin`).
+acknowledgedAsAdmin, escalationLevel`).
 
 | Endpoint | Who | |
 |---|---|---|
 | `GET /api/v1/wards/{wardId}/alerts?since=<ISO-8601>&unacknowledgedOnly=<bool>` | DOCTOR/NURSE of that ward (token `assignedWardId`), ADMIN any ward | **ward alerts only** (`targetUserId` null), newest first, max 200, default last 24 h. How a tablet recovers alerts it missed (Redis keeps nothing) |
 | `GET /api/v1/alerts/mine?since=&unacknowledgedOnly=` | any DOCTOR/NURSE/ADMIN | the caller's own targeted alerts, same window and cap. How a doctor who was offline recovers a medication alert |
 | `GET /api/v1/alerts/unresolved-ward` | ADMIN | alerts with `wardUnresolved=true`, not acknowledged |
-| `POST /api/v1/alerts/{publicId}/acknowledge` | ward alert: DOCTOR/NURSE of the alert's ward, ADMIN (only ADMIN when it has no ward). Targeted alert: only its target, or ADMIN (stored as `acknowledgedAsAdmin=true`, logged `AUDIT admin …`); anyone else 403. `requiresAck=false` alerts can be acknowledged too (dismiss) | first ack records who/when, `escalationState=ACKNOWLEDGE`, publishes `ALERT_ACKNOWLEDGED`; a repeat returns the original ack and publishes nothing. Unknown → 404 |
+| `POST /api/v1/alerts/{publicId}/acknowledge` | ward alert: DOCTOR/NURSE of the alert's ward, ADMIN (only ADMIN when it has no ward). Targeted alert: only its target, or ADMIN (stored as `acknowledgedAsAdmin=true`, logged `AUDIT admin …`); anyone else 403. `requiresAck=false` alerts can be acknowledged too (dismiss) | first ack records who/when, `escalationState=ACKNOWLEDGE`, publishes `ALERT_ACKNOWLEDGED`, for the alert and for its level-1 copy / original; a repeat returns the original ack and publishes nothing. Unknown → 404 |
 
-Escalation timers (FR-7.3) are not implemented yet.
+## Escalation ladder (FR-7.3)
+
+An alert with `requiresAck=true` that nobody acknowledges climbs. The ladder belongs to the **source event** (the
+`sourceEventId` without `:doctor` / `:charge` / `:escalation-1`): a medication overdue alerts two people but climbs
+once, makes one copy and one `Escalation`, and stops for both.
+
+| Level | When | What |
+|---|---|---|
+| 0 | raised | the original delivery |
+| 1 | `app.escalation.level1-seconds` (90) | a targeted CRITICAL copy to the ward's active charge nurse: `sourceEventId` `<original>:escalation-1`, `escalatedFrom` = the original, `ALERT_RAISED` with `escalationLevel: 1` |
+| 2 | a further `app.escalation.level2-seconds` (90) | an OPEN `Escalation` (automatic) and `ALERT_ESCALATED` to the admin topic (`eventId` `<source event>:escalation-2`). One per source event; `targetId` is the prescriber's alert if there are two |
+
+- **Level 1 is skipped** (level 2 happens when level 1 was due) if the charge nurse is already a recipient (their own
+  alert, or the `:charge` sibling of a medication-overdue `:doctor` alert), nobody holds charge, the ward is unknown,
+  or ward-service does not answer. The last three log WARN.
+- **Acknowledging any alert of the event stops its ladder** and resolves the OPEN automatic escalation (`resolvedBy` =
+  who acknowledged, `resolvedAutomatically=true`). Manual escalations stay open.
+- **An original and its level-1 copy acknowledge each other**: same actor and time on both, one `ALERT_ACKNOWLEDGED`
+  each, and neither overwrites an earlier acknowledgement. The other recipient's alert is **not** marked.
+- **Handled events stop it too**, at any level: `PATIENT_EMERGENCY_RESOLVED` (matched by episode id in the record key),
+  `MEDICATION_ADMINISTERED` (alerts with that `taskPublicId` that need an ack), `TASK_COMPLETED` (its `TASK_OVERDUE`
+  alert). The automatic escalation is resolved with the reason as its note, and `ALERT_RESOLVED` is published once per
+  alert (originals and copy) with its `alertId`, to that alert's own channel. Handled is not acknowledged: the alerts stay
+  unacknowledged and can still be acknowledged.
+- The first stop is recorded: `escalationStoppedAt`, `escalationStoppedBy`, `escalationStopReason` (`ACKNOWLEDGED`,
+  `EMERGENCY_RESOLVED`, `MEDICATION_ADMINISTERED`, `TASK_COMPLETED`).
+- **Order of arrival.** The overdue and handled events are on different topics, so a handled event can be consumed
+  first. It is recorded in `handled_events` before alerts are looked up, and raising an alert checks that table after
+  its commit, so the alert is resolved either way. One row per handled emergency, administered medication and late
+  completed task; nothing purges the table yet.
+- Copies never climb a ladder of their own. `requiresAck=false` alerts never escalate.
+- `escalationState`: `PENDING`, `ESCALATED` from level 1, `ACKNOWLEDGE` once acknowledged.
+- **Timer.** Redis ZSET `careround:alert-escalations` (score = due epoch-ms), written after commit on a background
+  thread, so raising an alert never waits on Redis. Polled every `app.escalation.poll-ms` (2000); `ZREM` is the claim
+  and the row lock plus a re-check of `nextEscalationAt` make each step happen once. A failed step is retried after 30 s.
+- **Reconciliation** at startup and every `app.escalation.reconcile-ms` (300000) rebuilds the ZSET from Postgres and
+  runs overdue steps directly (works with Redis down). Both jobs have their own two-thread scheduler.
+- **Backfill guard.** Alerts older than `app.escalation.backfill-max-age-minutes` (60) are not escalated; the count is
+  logged at INFO. A ladder already at level 1 is measured from its next step's due time, so it is not abandoned halfway.
+- All times come from an injected `Clock`.
+- Cancelling an overdue task does **not** stop the ladder (no event says so).
+
+## Escalations REST (FR-8.5, FR-12.2)
+
+| Endpoint | Who | |
+|---|---|---|
+| `POST /api/v1/escalations` `{targetType: ALERT\|TASK\|ROUND, targetId, reason}` | the ward's active charge nurse, ADMIN | 201, OPEN, `ALERT_ESCALATED` to the admin topic. ALERT must exist (404) and its ward is the ward checked. **TASK and ROUND ids are stored unchecked**, with the caller's assigned ward. `reason` required, max 1000; never logged or published |
+| `GET /api/v1/escalations?status&wardId&page&size` | ADMIN all; active charge nurse: those they raised, and those of their ward's alerts | newest first, `{items,page,size,total}`, `size` 20 (max 100) |
+| `PUT /api/v1/escalations/{publicId}/resolve` `{resolutionNote?}` | ADMIN | idempotent: a repeat returns the first resolution. Publishes nothing |
+
+Anyone else 403; ward-service unreachable 503 for nurses. `raisedBy` null = automatic (stored as the nil UUID because
+the column is NOT NULL). Creates, steps and resolves log an `AUDIT` line with ids only.
 
 ## Logging
 
@@ -125,7 +184,7 @@ The `-dlt` topics keep records for Kafka's retention period (7 days by default),
 
 ## Not used yet
 
-`Escalation` and `NotificationTemplate` (and their repositories) are scaffolding for the deferred escalation sweep (FR-7.3) and for templates and language preference. They are not dead code to delete.
+`NotificationTemplate` (and its repository) is scaffolding for templates and language preference. It is not dead code to delete.
 
 ## Postman
 

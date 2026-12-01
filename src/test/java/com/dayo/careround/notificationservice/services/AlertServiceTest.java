@@ -8,6 +8,8 @@ import com.dayo.careround.notificationservice.dto.event.MedicationAdministeredEv
 import com.dayo.careround.notificationservice.dto.event.MedicationOverdueEvent;
 import com.dayo.careround.notificationservice.dto.event.TaskOverdueEvent;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
+import com.dayo.careround.notificationservice.escalation.EscalationLadder;
+import com.dayo.careround.notificationservice.escalation.HandledEventService;
 import com.dayo.careround.notificationservice.grpc.ChargeNurseClient;
 import com.dayo.careround.notificationservice.grpc.PatientWardClient;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +38,9 @@ class AlertServiceTest {
     private final ChargeNurseClient charge = mock(ChargeNurseClient.class);
     private final AlertPublisher publisher = mock(AlertPublisher.class);
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
-    private final AlertService service = new AlertService(alerts, wards, charge, publisher, tx);
+    private final HandledEventService handled = mock(HandledEventService.class);
+    private final EscalationLadder ladder = mock(EscalationLadder.class);
+    private final AlertService service = new AlertService(alerts, wards, charge, publisher, tx, ladder, handled);
     private final Set<String> stored = new HashSet<>();
 
     private final UUID patient = UUID.randomUUID(), ward = UUID.randomUUID(), doctor = UUID.randomUUID(),
@@ -147,5 +151,24 @@ class AlertServiceTest {
         assertThat(s.get(0).getSeverity()).isEqualTo(AlertSeverity.INFO);
         assertThat(s.get(0).getRequiresAck()).isFalse();
         assertThat(s.get(0).getType()).isEqualTo(AlertType.MEDICATION_ADMINISTERED);
+    }
+
+    @Test
+    void redeliveryStartsNoSecondLadder() {
+        service.raiseTaskOverdue(new TaskOverdueEvent(task, patient, ward, "Obs", "HIGH", Instant.now(), Instant.now()), "task-overdue-9");
+        service.raiseTaskOverdue(new TaskOverdueEvent(task, patient, ward, "Obs", "HIGH", Instant.now(), Instant.now()), "task-overdue-9");
+        verify(ladder, times(1)).start(any());
+    }
+
+    @Test
+    void everyRaiseChecksForAnEarlierHandledEventEvenOnRedelivery() {
+        var declared = new com.dayo.careround.notificationservice.dto.event.PatientEmergencyDeclaredEvent(patient, ward, doctor, Instant.now(), Instant.now());
+        service.raiseEmergencyAlert(declared, "emergency-declared-1");
+        service.raiseEmergencyAlert(declared, "emergency-declared-1");
+        verify(handled, times(2)).applyToRaised("emergency-declared-1", null);
+        service.raiseMedicationOverdue(overdue(ward), "medication-overdue-8");
+        verify(handled).applyToRaised("medication-overdue-8", task);
+        service.raiseTaskOverdue(new TaskOverdueEvent(task, patient, ward, "Obs", "HIGH", Instant.now(), Instant.now()), "task-overdue-8");
+        verify(handled).applyToRaised("task-overdue-8", task);
     }
 }

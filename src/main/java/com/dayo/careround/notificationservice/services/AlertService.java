@@ -10,6 +10,8 @@ import com.dayo.careround.notificationservice.dto.event.PatientEmergencyDeclared
 import com.dayo.careround.notificationservice.dto.event.PatientEmergencyResolvedEvent;
 import com.dayo.careround.notificationservice.dto.event.TaskOverdueEvent;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
+import com.dayo.careround.notificationservice.escalation.EscalationLadder;
+import com.dayo.careround.notificationservice.escalation.HandledEventService;
 import com.dayo.careround.notificationservice.grpc.ChargeNurseClient;
 import com.dayo.careround.notificationservice.grpc.PatientWardClient;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +38,8 @@ public class AlertService {
     private final ChargeNurseClient chargeNurseClient;
     private final AlertPublisher alertPublisher;
     private final TransactionTemplate transactionTemplate;
+    private final EscalationLadder escalationLadder;
+    private final HandledEventService handledEventService;
 
     // What to store and announce for one alert. targetUserId null = a ward alert.
     public record AlertSpec(String sourceEventId, AlertType type, UUID patientId, UUID wardId, UUID targetUserId,
@@ -46,6 +50,11 @@ public class AlertService {
      * so a redelivered or replayed event finds the existing row and neither creates nor re-publishes anything.
      */
     public void raiseEmergencyAlert(PatientEmergencyDeclaredEvent event, String sourceEventId) {
+        createEmergencyAlert(event, sourceEventId);
+        handledEventService.applyToRaised(sourceEventId, null); // also on redelivery, in case the first attempt stopped here
+    }
+
+    private void createEmergencyAlert(PatientEmergencyDeclaredEvent event, String sourceEventId) {
         if (alertRepository.existsBySourceEventId(sourceEventId)) {
             log.info("Alert for event {} already raised — skipping duplicate", sourceEventId);
             return;
@@ -55,7 +64,8 @@ public class AlertService {
                 AlertSeverity.CRITICAL, true, null, occurredAt(event.occurredAt(), event.declaredAt())));
     }
 
-    // No row is written: the resolve is only announced. Publishing it twice is harmless for clients.
+    // The ward-wide announcement (no alert id). Publishing it twice is harmless for clients. The ladder is stopped, and
+    // ALERT_RESOLVED sent per stored alert, by HandledEventService.
     public void announceEmergencyResolved(PatientEmergencyResolvedEvent event, String sourceEventId) {
         UUID wardId = event.wardId() != null
                 ? event.wardId()
@@ -63,7 +73,7 @@ public class AlertService {
         alertPublisher.publish(new AlertMessage(
                 AlertMessage.SCHEMA_VERSION, AlertMessage.ALERT_RESOLVED, null, sourceEventId,
                 AlertType.PATIENT_EMERGENCY_DECLARED.name(), wardId, event.patientId(),
-                occurredAt(event.occurredAt(), event.resolvedAt()), null, null, AlertSeverity.CRITICAL.name(), null, null));
+                occurredAt(event.occurredAt(), event.resolvedAt()), null, null, AlertSeverity.CRITICAL.name(), null, null, 0));
     }
 
     /**
@@ -72,6 +82,11 @@ public class AlertService {
      * the prescriber's alert is always raised.
      */
     public void raiseMedicationOverdue(MedicationOverdueEvent event, String recordKey) {
+        createMedicationOverdueAlerts(event, recordKey);
+        handledEventService.applyToRaised(recordKey, event.taskPublicId());
+    }
+
+    private void createMedicationOverdueAlerts(MedicationOverdueEvent event, String recordKey) {
         Instant at = occurredAt(event.occurredAt(), null);
         UUID wardId = resolveWard(event.wardId(), event.patientId(), recordKey);
         if (event.prescribedBy() == null) {
@@ -100,6 +115,11 @@ public class AlertService {
 
     // One HIGH ward alert (targetUserId null); no ward -> wardUnresolved, routed to admins.
     public void raiseTaskOverdue(TaskOverdueEvent event, String recordKey) {
+        createTaskOverdueAlert(event, recordKey);
+        handledEventService.applyToRaised(recordKey, event.taskPublicId());
+    }
+
+    private void createTaskOverdueAlert(TaskOverdueEvent event, String recordKey) {
         if (alertRepository.existsBySourceEventId(recordKey)) {
             log.info("Alert for event {} already raised — skipping duplicate", recordKey);
             return;
@@ -147,6 +167,7 @@ public class AlertService {
                 alert.setSeverity(spec.severity());
                 alert.setRequiresAck(spec.requiresAck());
                 alert.setTaskPublicId(spec.taskPublicId());
+                escalationLadder.start(alert);
                 alertRepository.saveAndFlush(alert);
                 alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_RAISED, alert, spec.occurredAt()));
             });

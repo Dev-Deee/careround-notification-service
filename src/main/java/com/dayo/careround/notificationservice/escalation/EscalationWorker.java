@@ -1,0 +1,95 @@
+package com.dayo.careround.notificationservice.escalation;
+
+import com.dayo.careround.notificationservice.data.models.Alert;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+// Polls the escalation queue and advances due alerts; rebuilds the queue from Postgres at startup and periodically.
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class EscalationWorker {
+
+    private final EscalationQueue queue;
+    private final EscalationLadder ladder;
+    private final EscalationProperties properties;
+    private final Clock clock;
+
+    @Scheduled(fixedDelayString = "${app.escalation.poll-ms:2000}", scheduler = EscalationSchedulerConfig.SCHEDULER)
+    public void poll() {
+        List<UUID> due;
+        try {
+            due = queue.due(clock.instant(), properties.getBatchSize());
+        } catch (RuntimeException e) {
+            log.warn("Escalation queue unavailable, will retry: {}", e.getMessage());
+            return;
+        }
+        for (UUID id : due) {
+            boolean claimed;
+            try {
+                claimed = queue.claim(id);
+            } catch (RuntimeException e) {
+                log.warn("Escalation queue unavailable while claiming {}, will retry: {}", id, e.getMessage());
+                return;
+            }
+            if (claimed) advanceOrRequeue(id);
+        }
+    }
+
+    // First run right at startup, then every reconcile-ms. Overdue steps run straight from Postgres (works with Redis down).
+    @Scheduled(initialDelay = 0, fixedDelayString = "${app.escalation.reconcile-ms:300000}", scheduler = EscalationSchedulerConfig.SCHEDULER)
+    public void reconcile() {
+        Instant now = clock.instant();
+        List<Alert> open = ladder.openLadders(now);
+        Map<EscalationLadder.Result, Integer> results = new EnumMap<>(EscalationLadder.Result.class);
+        int queued = 0;
+        boolean queueDown = false;
+        for (Alert alert : open) {
+            UUID id = alert.getPublicId();
+            if (!ladder.dueAt(alert).isAfter(now)) {
+                try {
+                    results.merge(ladder.advance(id), 1, Integer::sum);
+                } catch (RuntimeException e) {
+                    log.warn("Reconciliation could not escalate alert {}: {}", id, e.getMessage());
+                }
+            } else if (!queueDown) {
+                try {
+                    queue.schedule(id, ladder.dueAt(alert));
+                    queued++;
+                } catch (RuntimeException e) {
+                    queueDown = true;
+                    log.warn("Escalation queue unavailable during reconciliation ({}); open alerts will be queued next run", e.getMessage());
+                }
+            }
+        }
+        long old = Math.max(0, ladder.countOpenLadders() - open.size());
+        if (old > 0) {
+            log.info("Escalation reconciliation: {} open alert(s) older than {} min not escalated (backfill guard)",
+                    old, properties.getBackfillMaxAgeMinutes());
+        }
+        log.info("Escalation reconciliation: {} open, {} queued, advanced {}", open.size(), queued, results);
+    }
+
+    private void advanceOrRequeue(UUID id) {
+        try {
+            ladder.advance(id);
+        } catch (RuntimeException e) {
+            Instant retryAt = clock.instant().plusMillis(properties.getRetryBackoffMs());
+            log.warn("Escalating alert {} failed, retrying at {}: {}", id, retryAt, e.getMessage());
+            try {
+                queue.schedule(id, retryAt);
+            } catch (RuntimeException again) {
+                log.warn("Could not re-queue alert {} ({}); reconciliation will pick it up", id, again.getMessage());
+            }
+        }
+    }
+}

@@ -706,7 +706,7 @@
                   "});",
                   "pm.test('Ids and state only - no names or clinical detail', function () {",
                   "    const allowed = ['acknowledgedAt', 'acknowledgedBy', 'createdAt', 'escalationState', 'patientId', 'publicId', 'type', 'wardId',",
-                  "                     'targetUserId', 'severity', 'requiresAck', 'taskPublicId', 'acknowledgedAsAdmin'];  // Phase 10a routing fields (ids/state)",
+                  "                     'targetUserId', 'severity', 'requiresAck', 'taskPublicId', 'acknowledgedAsAdmin', 'escalationLevel'];  // Phase 10a/10b routing fields (ids/state)",
                   "    pm.expect(alert).to.include.all.keys('acknowledgedAt', 'acknowledgedBy', 'createdAt', 'escalationState', 'patientId', 'publicId', 'type', 'wardId');",
                   "    Object.keys(alert).forEach(k => pm.expect(allowed, 'unexpected field ' + k).to.include(k));",
                   "    pm.expect(alert.targetUserId).to.eql(null);  // the ward replay holds ward alerts only",
