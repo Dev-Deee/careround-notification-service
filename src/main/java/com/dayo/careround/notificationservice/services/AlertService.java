@@ -10,6 +10,7 @@ import com.dayo.careround.notificationservice.dto.event.PatientEmergencyDeclared
 import com.dayo.careround.notificationservice.dto.event.PatientEmergencyResolvedEvent;
 import com.dayo.careround.notificationservice.dto.event.TaskOverdueEvent;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
+import com.dayo.careround.notificationservice.escalation.EscalationLadder;
 import com.dayo.careround.notificationservice.grpc.ChargeNurseClient;
 import com.dayo.careround.notificationservice.grpc.PatientWardClient;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,7 @@ public class AlertService {
     private final ChargeNurseClient chargeNurseClient;
     private final AlertPublisher alertPublisher;
     private final TransactionTemplate transactionTemplate;
+    private final EscalationLadder escalationLadder;
 
     // What to store and announce for one alert. targetUserId null = a ward alert.
     public record AlertSpec(String sourceEventId, AlertType type, UUID patientId, UUID wardId, UUID targetUserId,
@@ -147,6 +149,7 @@ public class AlertService {
                 alert.setSeverity(spec.severity());
                 alert.setRequiresAck(spec.requiresAck());
                 alert.setTaskPublicId(spec.taskPublicId());
+                escalationLadder.start(alert);
                 alertRepository.saveAndFlush(alert);
                 alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_RAISED, alert, spec.occurredAt()));
             });

@@ -5,6 +5,7 @@ import com.dayo.careround.notificationservice.data.models.enums.AlertSeverity;
 import com.dayo.careround.notificationservice.data.models.enums.AlertType;
 import com.dayo.careround.notificationservice.data.repositories.AlertRepository;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
+import com.dayo.careround.notificationservice.escalation.EscalationLadder;
 import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -22,7 +23,8 @@ class AlertAcknowledgeTest {
 
     private final AlertRepository alerts = mock(AlertRepository.class);
     private final AlertPublisher publisher = mock(AlertPublisher.class);
-    private final AlertQueryService service = new AlertQueryService(alerts, publisher);
+    private final EscalationLadder ladder = mock(EscalationLadder.class);
+    private final AlertQueryService service = new AlertQueryService(alerts, publisher, ladder);
     private final UUID ward = UUID.randomUUID(), doctor = UUID.randomUUID();
 
     private Alert targeted(Boolean requiresAck) {
@@ -102,5 +104,21 @@ class AlertAcknowledgeTest {
         var r = service.acknowledge(a.getPublicId(), who(UUID.randomUUID(), "ADMIN", null));
         assertThat(r.severity()).isEqualTo(AlertSeverity.CRITICAL);
         assertThat(r.requiresAck()).isTrue();
+    }
+
+    @Test
+    void onlyTheFirstAcknowledgementStopsTheLadder() {
+        Alert a = targeted(true);
+        service.acknowledge(a.getPublicId(), who(doctor, "DOCTOR", ward));
+        service.acknowledge(a.getPublicId(), who(doctor, "DOCTOR", ward));
+        verify(ladder, times(1)).onAcknowledged(a, doctor, "DOCTOR");
+    }
+
+    @Test
+    void aDeniedAcknowledgementDoesNotTouchTheLadder() {
+        Alert a = targeted(true);
+        assertThatThrownBy(() -> service.acknowledge(a.getPublicId(), who(UUID.randomUUID(), "NURSE", ward)))
+                .isInstanceOf(AccessDeniedException.class);
+        verify(ladder, never()).onAcknowledged(any(), any(), any());
     }
 }

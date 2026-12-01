@@ -1,0 +1,166 @@
+package com.dayo.careround.notificationservice.escalation;
+
+import com.dayo.careround.notificationservice.data.models.Alert;
+import com.dayo.careround.notificationservice.data.models.Escalation;
+import com.dayo.careround.notificationservice.data.models.enums.AlertSeverity;
+import com.dayo.careround.notificationservice.data.models.enums.AlertType;
+import com.dayo.careround.notificationservice.data.models.enums.EscalationStatus;
+import com.dayo.careround.notificationservice.data.repositories.AlertRepository;
+import com.dayo.careround.notificationservice.data.repositories.EscalationRepository;
+import com.dayo.careround.notificationservice.dto.message.AlertMessage;
+import com.dayo.careround.notificationservice.grpc.ChargeNurseClient;
+import com.dayo.careround.notificationservice.services.AlertPublisher;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+// The ladder over in-memory repositories, a controllable clock and an in-memory queue. A lock held for the whole
+// "transaction" stands in for the row lock. Nothing waits for real time.
+class LadderHarness {
+
+    static final Instant T0 = Instant.parse("2026-01-01T10:00:00Z");
+
+    static class TestClock extends Clock {
+        volatile Instant now = T0;
+        void plusSeconds(long s) { now = now.plusSeconds(s); }
+        public ZoneId getZone() { return ZoneOffset.UTC; }
+        public Clock withZone(ZoneId z) { return this; }
+        public Instant instant() { return now; }
+    }
+
+    static class MemoryQueue implements EscalationQueue {
+        final Map<UUID, Instant> members = new ConcurrentHashMap<>();
+        volatile boolean down;
+        private void check() { if (down) throw new IllegalStateException("redis down"); }
+        public void schedule(UUID id, Instant at) { check(); members.put(id, at); }
+        public void remove(UUID id) { check(); members.remove(id); }
+        public List<UUID> due(Instant now, int limit) {
+            check();
+            return members.entrySet().stream().filter(e -> !e.getValue().isAfter(now))
+                    .sorted(Comparator.comparing(Map.Entry::getValue)).limit(limit).map(Map.Entry::getKey).toList();
+        }
+        public boolean claim(UUID id) { check(); return members.remove(id) != null; }
+    }
+
+    private final ReentrantLock rowLock = new ReentrantLock();
+    private final PlatformTransactionManager txManager = new AbstractPlatformTransactionManager() {
+        protected Object doGetTransaction() { return new Object(); }
+        protected void doBegin(Object t, TransactionDefinition d) { rowLock.lock(); }
+        protected void doCommit(DefaultTransactionStatus s) { rowLock.unlock(); }
+        protected void doRollback(DefaultTransactionStatus s) { rowLock.unlock(); }
+    };
+
+    final TestClock clock = new TestClock();
+    final MemoryQueue queue = new MemoryQueue();
+    final EscalationProperties properties = new EscalationProperties();
+    final TransactionTemplate tx = new TransactionTemplate(txManager);
+    final AlertRepository alerts = mock(AlertRepository.class, withSettings().stubOnly());
+    final EscalationRepository escalations = mock(EscalationRepository.class, withSettings().stubOnly());
+    final ChargeNurseClient charge = mock(ChargeNurseClient.class);
+    final AlertPublisher publisher = mock(AlertPublisher.class, withSettings().stubOnly());
+    final Map<UUID, Alert> alertRows = new ConcurrentHashMap<>();
+    final List<Escalation> escalationRows = new CopyOnWriteArrayList<>();
+    final List<AlertMessage> published = new CopyOnWriteArrayList<>();
+    final AtomicInteger failNextSave = new AtomicInteger();
+    final EscalationTimer timer = new EscalationTimer(queue, Runnable::run);
+    final EscalationLadder ladder = new EscalationLadder(alerts, escalations, charge, publisher, timer, tx, properties, clock);
+    final EscalationWorker worker = new EscalationWorker(queue, ladder, properties, clock);
+
+    final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID();
+
+    LadderHarness() {
+        when(alerts.findByPublicId(any())).thenAnswer(i -> Optional.ofNullable(alertRows.get(i.<UUID>getArgument(0))));
+        when(alerts.findByPublicIdForUpdate(any())).thenAnswer(i -> Optional.ofNullable(alertRows.get(i.<UUID>getArgument(0))));
+        when(alerts.findBySourceEventId(any())).thenAnswer(i -> bySource(i.getArgument(0)));
+        when(alerts.existsBySourceEventId(any())).thenAnswer(i -> bySource(i.getArgument(0)).isPresent());
+        when(alerts.save(any())).thenAnswer(i -> store(i.getArgument(0)));
+        when(alerts.saveAndFlush(any())).thenAnswer(i -> store(i.getArgument(0)));
+        // The same conditions as the JPQL, including the cutoff.
+        when(alerts.findOpenLadders(any())).thenAnswer(i -> alertRows.values().stream().filter(EscalationLadder::isOpen)
+                .filter(a -> inGuard(a, i.getArgument(0))).sorted(Comparator.comparing(Alert::getCreatedAt)).toList());
+        when(alerts.countOpenLadders()).thenAnswer(i -> alertRows.values().stream().filter(EscalationLadder::isOpen).count());
+        when(escalations.save(any())).thenAnswer(i -> {
+            Escalation e = i.getArgument(0);
+            if (!escalationRows.contains(e)) escalationRows.add(e);
+            return e;
+        });
+        when(escalations.existsByAlertPublicIdAndAutomaticTrue(any())).thenAnswer(i -> escalationRows.stream()
+                .anyMatch(e -> Boolean.TRUE.equals(e.getAutomatic()) && i.getArgument(0).equals(e.getAlertPublicId())));
+        when(escalations.findAutomaticForUpdate(any(), any())).thenAnswer(i -> escalationRows.stream()
+                .filter(e -> Boolean.TRUE.equals(e.getAutomatic()) && i.getArgument(0).equals(e.getAlertPublicId())
+                        && e.getStatus() == i.<EscalationStatus>getArgument(1)).toList());
+        doAnswer(i -> published.add(i.getArgument(0))).when(publisher).publishAfterCommit(any());
+        when(charge.activeChargeNurse(ward)).thenReturn(Optional.of(chargeNurse));
+    }
+
+    private static boolean inGuard(Alert a, Instant cutoff) {
+        return !a.getCreatedAt().isBefore(cutoff)
+                || (a.levelOrZero() == 1 && a.getNextEscalationAt() != null && !a.getNextEscalationAt().isBefore(cutoff));
+    }
+
+    private Alert store(Alert a) {
+        if (failNextSave.getAndUpdate(n -> Math.max(0, n - 1)) > 0) throw new IllegalStateException("db down");
+        alertRows.put(a.getPublicId(), a);
+        return a;
+    }
+
+    Optional<Alert> bySource(String source) {
+        return alertRows.values().stream().filter(a -> a.getSourceEventId().equals(source)).findFirst();
+    }
+
+    Alert raise(String source, UUID target, boolean requiresAck, UUID wardId) {
+        Alert a = new Alert();
+        a.setType(source.startsWith("med") ? AlertType.MEDICATION_OVERDUE : AlertType.PATIENT_EMERGENCY_DECLARED);
+        a.setSourceEventId(source);
+        a.setWardId(wardId);
+        a.setPatientId(UUID.randomUUID());
+        a.setTargetUserId(target);
+        a.setSeverity(AlertSeverity.HIGH);
+        a.setRequiresAck(requiresAck);
+        tx.executeWithoutResult((TransactionStatus s) -> { ladder.start(a); alerts.saveAndFlush(a); });
+        return a;
+    }
+
+    Alert wardAlert() { return raise("emergency-declared-1", null, true, ward); }
+
+    // As AlertQueryService does: mark the row, then tell the ladder, in one transaction.
+    void acknowledge(Alert a, UUID actor) {
+        tx.executeWithoutResult(s -> {
+            a.setAcknowledgedBy(actor);
+            a.setAcknowledgedAt(clock.instant());
+            ladder.onAcknowledged(a, actor, "NURSE");
+        });
+    }
+
+    void tick(long seconds) {
+        clock.plusSeconds(seconds);
+        worker.poll();
+    }
+
+    Alert copyOf(Alert a) { return bySource(a.getSourceEventId() + ":escalation-1").orElseThrow(); }
+
+    List<AlertMessage> published(String kind) { return published.stream().filter(m -> m.kind().equals(kind)).toList(); }
+
+    static long minutes(long m) { return Duration.ofMinutes(m).toSeconds(); }
+}

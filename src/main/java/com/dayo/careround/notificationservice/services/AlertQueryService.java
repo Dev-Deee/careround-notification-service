@@ -6,6 +6,7 @@ import com.dayo.careround.notificationservice.data.models.enums.EscalationState;
 import com.dayo.careround.notificationservice.data.repositories.AlertRepository;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
 import com.dayo.careround.notificationservice.dto.response.AlertResponse;
+import com.dayo.careround.notificationservice.escalation.EscalationLadder;
 import com.dayo.careround.notificationservice.exception.AlertNotFoundException;
 import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
 import com.dayo.careround.notificationservice.utils.AlertMapper;
@@ -35,6 +36,7 @@ public class AlertQueryService {
 
     private final AlertRepository alertRepository;
     private final AlertPublisher alertPublisher;
+    private final EscalationLadder escalationLadder;
 
     @Transactional(readOnly = true)
     public List<AlertResponse> getWardAlerts(UUID wardId, Instant since, boolean unacknowledgedOnly, CareRoundPrincipal caller) {
@@ -100,6 +102,7 @@ public class AlertQueryService {
             log.info("AUDIT admin {} acknowledged alert {} addressed to {}", caller.userId(), alert.getPublicId(), alert.getTargetUserId());
         }
         alertRepository.save(alert);
+        escalationLadder.onAcknowledged(alert, caller.userId(), caller.role());
 
         alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_ACKNOWLEDGED, alert, alert.getAcknowledgedAt()));
 
