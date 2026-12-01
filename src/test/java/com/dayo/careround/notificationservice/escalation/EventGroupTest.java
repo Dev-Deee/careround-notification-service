@@ -191,6 +191,19 @@ class EventGroupTest {
     }
 
     @Test
+    void aSiblingRaisedLongAfterLevel2IsClosedDespiteTheBackfillGuard() {
+        doctorAlert = h.raise("medication-overdue-1:doctor", h.doctor, true, h.ward);
+        when(h.charge.activeChargeNurse(h.ward)).thenReturn(Optional.empty());
+        h.tick(90);
+        h.tick(3 * 3600);
+        chargeAlert = h.raise("medication-overdue-1:charge", h.chargeNurse, true, h.ward);
+        h.tick(90); // the lead is now past the guard; the sibling must not stay open behind it
+        assertThat(chargeAlert.levelOrZero()).isEqualTo(2);
+        assertThat(h.ladder.openLadders(h.clock.instant())).isEmpty();
+        assertThat(h.escalationRows).hasSize(1);
+    }
+
+    @Test
     void aSiblingAcknowledgedBeforeStopsWereRecordedStillStopsTheEvent() {
         medicationOverdue();
         doctorAlert.setAcknowledgedAt(h.clock.instant());
