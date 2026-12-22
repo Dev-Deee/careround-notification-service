@@ -5,24 +5,29 @@ import com.dayo.careround.notificationservice.data.models.enums.AlertSeverity;
 import com.dayo.careround.notificationservice.data.models.enums.AlertType;
 import com.dayo.careround.notificationservice.data.repositories.AlertRepository;
 import com.dayo.careround.notificationservice.dto.message.AlertMessage;
+import com.dayo.careround.notificationservice.escalation.AlertGroups;
+import com.dayo.careround.notificationservice.escalation.EscalationLadder;
 import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class AlertAcknowledgeTest {
 
     private final AlertRepository alerts = mock(AlertRepository.class);
     private final AlertPublisher publisher = mock(AlertPublisher.class);
-    private final AlertQueryService service = new AlertQueryService(alerts, publisher);
+    private final EscalationLadder ladder = mock(EscalationLadder.class);
+    private final AlertQueryService service = new AlertQueryService(alerts, publisher, new AlertGroups(alerts), ladder);
     private final UUID ward = UUID.randomUUID(), doctor = UUID.randomUUID();
 
     private Alert targeted(Boolean requiresAck) {
@@ -34,7 +39,8 @@ class AlertAcknowledgeTest {
         a.setTargetUserId(doctor);
         a.setSeverity(AlertSeverity.CRITICAL);
         a.setRequiresAck(requiresAck);
-        when(alerts.findByPublicIdForUpdate(a.getPublicId())).thenReturn(Optional.of(a));
+        when(alerts.findSourceEventIdByPublicId(a.getPublicId())).thenReturn(Optional.of(a.getSourceEventId()));
+        when(alerts.lockBySourceEventIds(any())).thenReturn(List.of(a));
         return a;
     }
 
@@ -102,5 +108,21 @@ class AlertAcknowledgeTest {
         var r = service.acknowledge(a.getPublicId(), who(UUID.randomUUID(), "ADMIN", null));
         assertThat(r.severity()).isEqualTo(AlertSeverity.CRITICAL);
         assertThat(r.requiresAck()).isTrue();
+    }
+
+    @Test
+    void onlyTheFirstAcknowledgementStopsTheLadder() {
+        Alert a = targeted(true);
+        service.acknowledge(a.getPublicId(), who(doctor, "DOCTOR", ward));
+        service.acknowledge(a.getPublicId(), who(doctor, "DOCTOR", ward));
+        verify(ladder, times(1)).onAcknowledged(any(), eq(doctor), eq("DOCTOR"));
+    }
+
+    @Test
+    void aDeniedAcknowledgementDoesNotTouchTheLadder() {
+        Alert a = targeted(true);
+        assertThatThrownBy(() -> service.acknowledge(a.getPublicId(), who(UUID.randomUUID(), "NURSE", ward)))
+                .isInstanceOf(AccessDeniedException.class);
+        verify(ladder, never()).onAcknowledged(any(), any(), any());
     }
 }

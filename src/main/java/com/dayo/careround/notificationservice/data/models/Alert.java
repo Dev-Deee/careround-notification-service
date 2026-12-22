@@ -73,4 +73,34 @@ public class Alert {
     // True when an admin acknowledged a targeted alert on the target's behalf (audit).
     @Column
     private Boolean acknowledgedAsAdmin;
+
+    // Phase 10b escalation ladder, all nullable. 0 (or null, on older rows) = original delivery, 1 = charge nurse, 2 = admins.
+    @Column
+    private Integer escalationLevel;
+
+    // When the next step is due; null once the ladder has finished or stopped (and on older rows: createdAt + level 1 window).
+    @Column
+    private Instant nextEscalationAt;
+
+    // Set on a level-1 copy: publicId of the original alert. A copy never climbs a ladder of its own.
+    @Column
+    private UUID escalatedFrom;
+
+    // The ladder was stopped (an acknowledgement, or the event was handled), by whom and why (StopReason name).
+    @Column
+    private Instant escalationStoppedAt;
+
+    @Column
+    private UUID escalationStoppedBy;
+
+    @Column
+    private String escalationStopReason;
+
+    // What the alert was about has been dealt with (emergency resolved, medication given, task completed).
+    @Column
+    private Instant resolvedAt;
+
+    public int levelOrZero() {
+        return escalationLevel == null ? 0 : escalationLevel;
+    }
 }

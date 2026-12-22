@@ -21,5 +21,6 @@ public record AlertResponse(
         AlertSeverity severity,
         boolean requiresAck,
         UUID taskPublicId,
-        Boolean acknowledgedAsAdmin
+        Boolean acknowledgedAsAdmin,
+        int escalationLevel // 0 original, 1 charge nurse, 2 admins
 ) {}

@@ -1,0 +1,72 @@
+package com.dayo.careround.notificationservice.services;
+
+import com.dayo.careround.notificationservice.config.JacksonConfig;
+import com.dayo.careround.notificationservice.escalation.HandledEventService;
+import com.dayo.careround.notificationservice.grpc.NextOfKinClient;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.kafka.annotation.KafkaListener;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+// Which events stop a ladder, with the payloads the producers really send.
+class ClinicalEventConsumerTest {
+
+    private final AlertService alerts = mock(AlertService.class);
+    private final HandledEventService handled = mock(HandledEventService.class);
+    private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(mock(NextOfKinClient.class),
+            mock(NotificationService.class), alerts, handled, new JacksonConfig().objectMapper());
+    private final UUID patient = UUID.randomUUID(), task = UUID.randomUUID(), actor = UUID.randomUUID();
+    private static final String AT = "2026-01-01T10:00:00Z";
+
+    private static ConsumerRecord<String, String> record(String topic, String key, String json) {
+        return new ConsumerRecord<>(topic, 0, 0, key, json);
+    }
+
+    @Test
+    void emergencyResolvedStillAnnouncesAndThenStopsTheLadder() throws Exception {
+        consumer.handleEmergencyResolved(record("PATIENT_EMERGENCY_RESOLVED", "emergency-resolved-1",
+                "{\"patientId\":\"%s\",\"wardId\":null,\"resolvedBy\":\"%s\",\"resolvedAt\":\"%s\",\"occurredAt\":\"%s\"}".formatted(patient, actor, AT, AT)));
+        InOrder order = inOrder(alerts, handled);
+        order.verify(alerts).announceEmergencyResolved(any(), eq("emergency-resolved-1"));
+        order.verify(handled).emergencyResolved("emergency-resolved-1", actor, Instant.parse(AT));
+    }
+
+    @Test
+    void medicationAdministeredStopsTheLadderAndStillRaisesItsInfoAlert() throws Exception {
+        consumer.handleMedicationAdministered(record("MEDICATION_ADMINISTERED", "medication-administered-1",
+                "{\"patientId\":\"%s\",\"careTaskId\":\"%s\",\"careTaskPublicId\":\"%s\",\"prescribedBy\":\"%s\",\"drugName\":\"x\",\"administeredBy\":\"%s\",\"wardId\":null,\"occurredAt\":\"%s\"}"
+                        .formatted(patient, UUID.randomUUID(), task, UUID.randomUUID(), actor, AT)));
+        verify(handled).medicationAdministered(task, actor, Instant.parse(AT));
+        verify(alerts).raiseMedicationAdministered(any(), eq("medication-administered-1"));
+    }
+
+    @Test
+    void taskCompletedStopsTheLadderAndRaisesNothing() throws Exception {
+        consumer.handleTaskCompleted(record("TASK_COMPLETED", "task-completed-1",
+                "{\"taskPublicId\":\"%s\",\"patientId\":\"%s\",\"wardId\":null,\"completedBy\":\"%s\",\"occurredAt\":\"%s\"}".formatted(task, patient, actor, AT)));
+        verify(handled).taskCompleted(task, actor, Instant.parse(AT));
+        verifyNoInteractions(alerts);
+    }
+
+    @Test
+    void aFailureToStopIsNotSwallowedSoKafkaRetries() {
+        doThrow(new IllegalStateException("db down")).when(handled).taskCompleted(any(), any(), any());
+        assertThatThrownBy(() -> consumer.handleTaskCompleted(record("TASK_COMPLETED", "task-completed-1",
+                "{\"taskPublicId\":\"%s\",\"patientId\":\"%s\"}".formatted(task, patient)))).hasMessage("db down");
+    }
+
+    @Test
+    void theListenerIsOnTheTopicCareTaskPublishesTo() throws Exception {
+        assertThat(ClinicalEventConsumer.class.getMethod("handleTaskCompleted", ConsumerRecord.class)
+                .getAnnotation(KafkaListener.class).topics()).containsExactly("TASK_COMPLETED");
+    }
+}
