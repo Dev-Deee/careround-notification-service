@@ -50,6 +50,8 @@ public class EscalationWorker {
     public void reconcile() {
         Instant now = clock.instant();
         List<Alert> open = ladder.openLadders(now);
+        // Counted before the loop: advancing a ladder to level 2 closes it, which would hide alerts the guard left out.
+        long total = ladder.countOpenLadders();
         Map<EscalationLadder.Result, Integer> results = new EnumMap<>(EscalationLadder.Result.class);
         int queued = 0;
         boolean queueDown = false;
@@ -71,7 +73,7 @@ public class EscalationWorker {
                 }
             }
         }
-        long old = Math.max(0, ladder.countOpenLadders() - open.size());
+        long old = Math.max(0, total - open.size());
         if (old > 0) {
             log.info("Escalation reconciliation: {} open alert(s) older than {} min not escalated (backfill guard)",
                     old, properties.getBackfillMaxAgeMinutes());
