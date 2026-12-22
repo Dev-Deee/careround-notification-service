@@ -164,11 +164,10 @@ public class EscalationLadder {
                 : alert.getCreatedAt().plus(properties.level1Window()).truncatedTo(ChronoUnit.MILLIS);
     }
 
-    // Backfill guard. Level 0: the alert's age. A ladder already started is measured from its next due step, so one
-    // that reached the charge nurse is not abandoned halfway just because the alert turned old in between.
+    // Backfill guard: only for alerts that never escalated. A ladder that already reached the charge nurse is always
+    // finished, however long the service was down, so the admins hear about an alert the charge nurse left open.
     public boolean tooOld(Alert alert, Instant now) {
-        Instant reference = alert.levelOrZero() > 0 ? dueAt(alert) : alert.getCreatedAt();
-        return reference.isBefore(backfillCutoff(now));
+        return alert.levelOrZero() == 0 && alert.getCreatedAt().isBefore(backfillCutoff(now));
     }
 
     public Instant backfillCutoff(Instant now) {

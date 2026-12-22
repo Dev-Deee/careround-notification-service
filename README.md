@@ -126,7 +126,8 @@ once, makes one copy and one `Escalation`, and stops for both.
 - **Reconciliation** at startup and every `app.escalation.reconcile-ms` (300000) rebuilds the ZSET from Postgres and
   runs overdue steps directly (works with Redis down). Both jobs have their own two-thread scheduler.
 - **Backfill guard.** Alerts older than `app.escalation.backfill-max-age-minutes` (60) are not escalated; the count is
-  logged at INFO. A ladder already at level 1 is measured from its next step's due time, so it is not abandoned halfway.
+  logged at INFO. It applies only to alerts that never escalated: a ladder already at level 1 is always finished, however
+  long the service was down.
 - All times come from an injected `Clock`.
 - Cancelling an overdue task does **not** stop the ladder (no event says so).
 

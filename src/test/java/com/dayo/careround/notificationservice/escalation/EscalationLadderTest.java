@@ -374,6 +374,17 @@ class EscalationLadderTest {
     }
 
     @Test
+    void aLadderAtLevel1IsFinishedEvenWhenItsNextStepIsFarPastTheGuard() {
+        Alert a = h.wardAlert();
+        h.tick(90);
+        assertThat(a.levelOrZero()).isEqualTo(1);
+        h.clock.plusSeconds(LadderHarness.minutes(120)); // the service was down two hours
+        h.worker.reconcile();
+        assertThat(a.levelOrZero()).isEqualTo(2);
+        assertThat(h.escalationRows).hasSize(1);
+    }
+
+    @Test
     void aLadderAlreadyAtLevel1IsFinishedEvenIfTheAlertTurnedOldMeanwhile() {
         Alert a = h.wardAlert();
         h.queue.members.clear();

@@ -49,7 +49,7 @@ public interface AlertRepository extends JpaRepository<Alert, UUID> {
     @Query("""
             select a from Alert a where a.acknowledgedAt is null and a.escalationStoppedAt is null and a.escalatedFrom is null
             and (a.requiresAck is null or a.requiresAck = true) and (a.escalationLevel is null or a.escalationLevel < 2)
-            and (a.createdAt >= :cutoff or (a.escalationLevel = 1 and a.nextEscalationAt >= :cutoff))
+            and (a.createdAt >= :cutoff or a.escalationLevel = 1)
             order by a.createdAt""")
     List<Alert> findOpenLadders(@Param("cutoff") Instant cutoff);
 

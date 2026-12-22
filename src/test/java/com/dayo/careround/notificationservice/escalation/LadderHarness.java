@@ -132,9 +132,9 @@ class LadderHarness {
         when(charge.activeChargeNurse(ward)).thenReturn(Optional.of(chargeNurse));
     }
 
+    // As findOpenLadders: alerts inside the guard, and every ladder already at level 1.
     private static boolean inGuard(Alert a, Instant cutoff) {
-        return !a.getCreatedAt().isBefore(cutoff)
-                || (a.levelOrZero() == 1 && a.getNextEscalationAt() != null && !a.getNextEscalationAt().isBefore(cutoff));
+        return !a.getCreatedAt().isBefore(cutoff) || a.levelOrZero() == 1;
     }
 
     private Alert store(Alert a) {
