@@ -4,7 +4,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
-// The ladder's own threads: one for polling, one for reconciliation, so neither delays the other or any other job.
+// The ladder's own threads: one each for polling, reconciliation and the handled-events purge, so none delays another or any other job.
 @Configuration
 public class EscalationSchedulerConfig {
 
@@ -13,7 +13,7 @@ public class EscalationSchedulerConfig {
     @Bean(name = SCHEDULER)
     public ThreadPoolTaskScheduler escalationTaskScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(2);
+        scheduler.setPoolSize(3);
         scheduler.setThreadNamePrefix("escalation-");
         return scheduler;
     }

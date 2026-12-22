@@ -117,7 +117,7 @@ once, makes one copy and one `Escalation`, and stops for both.
 - **Order of arrival.** The overdue and handled events are on different topics, so a handled event can be consumed
   first. It is recorded in `handled_events` before alerts are looked up, and raising an alert checks that table after
   its commit, so the alert is resolved either way. One row per handled emergency, administered medication and late
-  completed task; nothing purges the table yet.
+  completed task; rows older than `app.escalation.handled-events-retention-days` (7, PRD 8.6) are purged hourly.
 - Copies never climb a ladder of their own. `requiresAck=false` alerts never escalate.
 - `escalationState`: `PENDING`, `ESCALATED` from level 1, `ACKNOWLEDGE` once acknowledged.
 - **Timer.** Redis ZSET `careround:alert-escalations` (score = due epoch-ms), written after commit on a background
