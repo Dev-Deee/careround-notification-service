@@ -28,6 +28,8 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 // Recipient resolution and idempotency for the Phase 10a alerts.
@@ -165,10 +167,10 @@ class AlertServiceTest {
         var declared = new com.dayo.careround.notificationservice.dto.event.PatientEmergencyDeclaredEvent(patient, ward, doctor, Instant.now(), Instant.now());
         service.raiseEmergencyAlert(declared, "emergency-declared-1");
         service.raiseEmergencyAlert(declared, "emergency-declared-1");
-        verify(handled, times(2)).applyToRaised("emergency-declared-1", null);
+        verify(handled, times(2)).applyToRaised(eq("emergency-declared-1"), isNull(), eq(patient), any());
         service.raiseMedicationOverdue(overdue(ward), "medication-overdue-8");
-        verify(handled).applyToRaised("medication-overdue-8", task);
+        verify(handled).applyToRaised(eq("medication-overdue-8"), eq(task), eq(patient), any());
         service.raiseTaskOverdue(new TaskOverdueEvent(task, patient, ward, "Obs", "HIGH", Instant.now(), Instant.now()), "task-overdue-8");
-        verify(handled).applyToRaised("task-overdue-8", task);
+        verify(handled).applyToRaised(eq("task-overdue-8"), eq(task), eq(patient), any());
     }
 }

@@ -51,7 +51,8 @@ public class AlertService {
      */
     public void raiseEmergencyAlert(PatientEmergencyDeclaredEvent event, String sourceEventId) {
         createEmergencyAlert(event, sourceEventId);
-        handledEventService.applyToRaised(sourceEventId, null); // also on redelivery, in case the first attempt stopped here
+        handledEventService.applyToRaised(sourceEventId, null, event.patientId(), // also on redelivery, in case the first attempt stopped here
+                event.occurredAt() != null ? event.occurredAt() : event.declaredAt());
     }
 
     private void createEmergencyAlert(PatientEmergencyDeclaredEvent event, String sourceEventId) {
@@ -83,7 +84,7 @@ public class AlertService {
      */
     public void raiseMedicationOverdue(MedicationOverdueEvent event, String recordKey) {
         createMedicationOverdueAlerts(event, recordKey);
-        handledEventService.applyToRaised(recordKey, event.taskPublicId());
+        handledEventService.applyToRaised(recordKey, event.taskPublicId(), event.patientId(), event.occurredAt());
     }
 
     private void createMedicationOverdueAlerts(MedicationOverdueEvent event, String recordKey) {
@@ -116,7 +117,7 @@ public class AlertService {
     // One HIGH ward alert (targetUserId null); no ward -> wardUnresolved, routed to admins.
     public void raiseTaskOverdue(TaskOverdueEvent event, String recordKey) {
         createTaskOverdueAlert(event, recordKey);
-        handledEventService.applyToRaised(recordKey, event.taskPublicId());
+        handledEventService.applyToRaised(recordKey, event.taskPublicId(), event.patientId(), event.occurredAt());
     }
 
     private void createTaskOverdueAlert(TaskOverdueEvent event, String recordKey) {
