@@ -45,31 +45,30 @@ public class ClinicalEventConsumer {
                 "There is an update regarding your family member. Please contact the ward.");
     }
 
-    // SMS first, so a slow ward lookup or Redis never delays it. The alert is raised even when the SMS step
-    // fails (e.g. patient-service down), then the SMS failure is rethrown so the record is still retried;
-    // the retry finds the alert by sourceEventId and does not raise it twice.
+    // Only the ward's alert: nothing about the family may delay it or the next emergency.
     @KafkaListener(topics = "PATIENT_EMERGENCY_DECLARED", groupId = "notification-service-group")
     public void handleEmergencyDeclared(ConsumerRecord<String, String> record) throws JsonProcessingException {
         PatientEmergencyDeclaredEvent event = objectMapper.readValue(record.value(), PatientEmergencyDeclaredEvent.class);
         String key = IdempotencyKeys.fromRecord(record);
         requirePatientId(event.patientId(), "PATIENT_EMERGENCY_DECLARED", key);
+        alertService.raiseEmergencyAlert(event, key);
+    }
 
-        RuntimeException smsFailure = null;
+    // The family's message, read separately in its own group. That group starts at the newest event, so families are not
+    // messaged about old emergencies when it is first deployed.
+    @KafkaListener(topics = "PATIENT_EMERGENCY_DECLARED", groupId = "notification-service-family-group", properties = "auto.offset.reset=latest")
+    public void messageFamilyOfEmergency(ConsumerRecord<String, String> record) throws JsonProcessingException {
+        PatientEmergencyDeclaredEvent event = objectMapper.readValue(record.value(), PatientEmergencyDeclaredEvent.class);
+        String key = IdempotencyKeys.fromRecord(record);
+        requirePatientId(event.patientId(), "PATIENT_EMERGENCY_DECLARED", key);
         try {
             notifyNextOfKin(event.patientId(), key, "PATIENT_EMERGENCY_DECLARED",
                     "Please contact the ward immediately regarding your family member.");
         } catch (RuntimeException e) {
-            smsFailure = e;
-        }
-
-        alertService.raiseEmergencyAlert(event, key);
-
-        if (smsFailure != null) {
-            throw smsFailure;
+            throw new FamilyMessageException(e); // retried four times like other events, not without end like the alert
         }
     }
 
-    // No SMS: announced to the ward's tablets, and stops the emergency alert's escalation.
     @KafkaListener(topics = "PATIENT_EMERGENCY_RESOLVED", groupId = "notification-service-group")
     public void handleEmergencyResolved(ConsumerRecord<String, String> record) throws JsonProcessingException {
         PatientEmergencyResolvedEvent event = objectMapper.readValue(record.value(), PatientEmergencyResolvedEvent.class);

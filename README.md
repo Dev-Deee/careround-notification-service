@@ -18,15 +18,15 @@ Every notification is recorded in `sent_notifications`, keyed by the Kafka recor
 
 ## Alerts and Redis
 
-On `PATIENT_EMERGENCY_DECLARED` the next-of-kin SMS goes first, then an `Alert` is saved with `sourceEventId` = the
+On `PATIENT_EMERGENCY_DECLARED` an `Alert` is saved with `sourceEventId` = the
 Kafka record key, and `ALERT_RAISED` is published to the Redis channel `app.alerts.redis-channel` (default
 `careround.alerts`) after the transaction commits. realtime-service pushes it to `/topic/wards/{wardId}`.
 
 - `wardId` comes from the event; if it is null, patient-service `PatientExists` (`ward_id`) is asked. If it is still
   unknown the alert has `wardUnresolved=true`, `wardId` null, and realtime routes it to `/topic/admin/alerts`.
 - A redelivered or replayed event finds its `sourceEventId` and creates/publishes nothing.
-- The alert is raised even if the SMS step fails (e.g. patient-service down); the SMS failure is then rethrown so the
-  record is still retried / dead-lettered as before.
+- The next-of-kin SMS is sent by a second listener in its own group (`notification-service-family-group`), so a slow or
+  failing SMS delays no alert. Only that listener's failures are retried and dead-lettered as described below.
 - Redis is fire-and-forget (500 ms timeouts). A failed publish is logged at ERROR and never fails the listener; the Alert
   row stays and clients recover it from the replay endpoint.
 
@@ -169,7 +169,7 @@ are never logged at WARN/ERROR.
 
 ## Failed events and the `-dlt` topics
 
-When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
+When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). An alert is only given up on when the event itself is unusable. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
 
 **1. See what is there (key | value):**
 
