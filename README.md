@@ -28,9 +28,11 @@ Kafka record key, and `ALERT_RAISED` is published to the Redis channel `app.aler
 - A redelivered or replayed event finds its `sourceEventId` and creates/publishes nothing.
 - The ward's alert is raised by a listener alone in its group (`notification-service-emergency-group`, 10 s session), so
   no other listener can hold it up while Kafka rebalances. At its first start the group reads the topic from the
-  beginning; events that already have an alert are skipped.
+  beginning: events that already have an alert are skipped, but an old emergency that never got one is raised as new, and
+  old unusable events are reported again. **Before the first start, copy the offsets** of `notification-service-group` on
+  `PATIENT_EMERGENCY_DECLARED` to this group (and to `notification-service-family-group`), with the service stopped.
 - The next-of-kin SMS is sent by a second listener in its own group (`notification-service-family-group`), so a slow or
-  failing SMS delays no alert. Only that listener's failures are retried and dead-lettered as described below.
+  failing SMS delays no alert. Both listeners' failures are handled as described below, each for its own group.
 - Redis is fire-and-forget (500 ms timeouts). A failed publish is logged at ERROR and never fails the listener; the Alert
   row stays and clients recover it from the replay endpoint.
 
