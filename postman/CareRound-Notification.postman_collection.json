@@ -982,7 +982,7 @@
           ]
         },
         {
-          "name": "Acknowledge Tasks (204)",
+          "name": "Acknowledge without naming tasks (400)",
           "request": {
             "method": "POST",
             "header": [
@@ -1003,7 +1003,8 @@
                 "{{reviewId}}",
                 "acknowledge-tasks"
               ]
-            }
+            },
+            "description": "Every acknowledgement names its task ids: {\"taskIds\": [\"...\"]}. This patient has no pending tasks, so nothing needs acknowledging before the review is resolved."
           },
           "response": [],
           "event": [
@@ -1012,7 +1013,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 204', function () { pm.response.to.have.status(204); });"
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });"
                 ]
               }
             }
