@@ -1,5 +1,6 @@
 package com.dayo.careround.notificationservice.config;
 
+import com.dayo.careround.notificationservice.services.FamilyMessageException;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
@@ -49,13 +50,16 @@ class KafkaErrorHandlingConfigTest {
 
     @Test
     void onlyAnEmergencyWaitsForTheDatabase() {
-        assertThat(KafkaErrorHandlingConfig.databaseAway(new RuntimeException(new CannotCreateTransactionException("no connection")))).isTrue();
         RuntimeException away = new CannotCreateTransactionException("no connection");
-        assertThat(attempts("PATIENT_EMERGENCY_DECLARED", away)).isEqualTo(50);
+        RuntimeException readOnly = new org.springframework.jdbc.UncategorizedSQLException("insert", null, new java.sql.SQLException("read-only transaction"));
+        for (String topic : List.of("PATIENT_EMERGENCY_DECLARED", "PATIENT_EMERGENCY_RESOLVED")) {
+            assertThat(attempts(topic, away)).isEqualTo(50);
+            assertThat(attempts(topic, new RuntimeException(readOnly))).isEqualTo(50);
+        }
         verify(kafka, never()).send(any(org.apache.kafka.clients.producer.ProducerRecord.class));
         assertThat(attempts("TASK_OVERDUE", away)).isEqualTo(5);
-        // an error about the record itself must not block the emergencies behind it
+        // must not block the emergencies behind it
         assertThat(attempts("PATIENT_EMERGENCY_DECLARED", new DataIntegrityViolationException("this record"))).isEqualTo(5);
-        assertThat(KafkaErrorHandlingConfig.databaseAway(new DataIntegrityViolationException("this record"))).isFalse();
+        assertThat(attempts("PATIENT_EMERGENCY_DECLARED", new FamilyMessageException(away))).isEqualTo(5);
     }
 }

@@ -1,11 +1,12 @@
 package com.dayo.careround.notificationservice.config;
 
+import com.dayo.careround.notificationservice.services.FamilyMessageException;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.TransactionException;
+import java.util.Set;
 import org.springframework.kafka.listener.BackOffHandler;
 import org.springframework.kafka.listener.DefaultBackOffHandler;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.RecoverableDataAccessException;
-import org.springframework.dao.TransientDataAccessException;
-import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.backoff.FixedBackOff;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.springframework.context.annotation.Bean;
@@ -17,6 +18,8 @@ import org.springframework.util.backoff.ExponentialBackOff;
 
 @Configuration
 public class KafkaErrorHandlingConfig {
+
+    private static final Set<String> EMERGENCY_TOPICS = Set.of("PATIENT_EMERGENCY_DECLARED", "PATIENT_EMERGENCY_RESOLVED");
 
     // Transient failures (gRPC UNAVAILABLE/DEADLINE_EXCEEDED, DB hiccups) are retried 1s, 2s, 4s, 8s,
     // then the record is published to "<topic>-dlt" and the offset moves on. Poison messages
@@ -33,18 +36,21 @@ public class KafkaErrorHandlingConfig {
 
         DefaultErrorHandler handler = new DefaultErrorHandler(new DeadLetterPublishingRecoverer(kafkaTemplate), backOff, waiting);
         handler.addNotRetryableExceptions(JsonProcessingException.class, IllegalArgumentException.class);
-        // A declared emergency waits for the database however long that takes: in the dead-letter topic nobody would see it.
-        handler.setBackOffFunction((record, e) -> "PATIENT_EMERGENCY_DECLARED".equals(record.topic()) && databaseAway(e)
+        // An emergency waits for the database however long that takes: in the dead-letter topic nobody would see it. Its end
+        // waits too, or the alert would be raised for an emergency that is already over.
+        handler.setBackOffFunction((record, e) -> EMERGENCY_TOPICS.contains(record.topic()) && databaseFails(e)
                 ? new FixedBackOff(2000L, FixedBackOff.UNLIMITED_ATTEMPTS) : null); // null: the back-off above
         return handler;
     }
 
-    // The database cannot be reached. An error about the record itself is not included: it would block the emergencies behind it.
-    static boolean databaseAway(Throwable e) {
+    // Away, full, read-only... Not included: data this record cannot have (it would block the emergencies behind it), and the
+    // family's message.
+    static boolean databaseFails(Throwable e) {
+        boolean database = false;
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof CannotCreateTransactionException || t instanceof DataAccessResourceFailureException
-                    || t instanceof TransientDataAccessException || t instanceof RecoverableDataAccessException) return true;
+            if (t instanceof DataIntegrityViolationException || t instanceof FamilyMessageException) return false;
+            database |= t instanceof DataAccessException || t instanceof TransactionException;
         }
-        return false;
+        return database;
     }
 }
