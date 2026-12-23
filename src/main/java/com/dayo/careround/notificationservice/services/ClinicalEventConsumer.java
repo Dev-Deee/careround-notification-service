@@ -59,7 +59,7 @@ public class ClinicalEventConsumer {
 
     // The family's message, read separately in its own group. That group starts at the newest event, so families are not
     // messaged about old emergencies when it is first deployed.
-    @KafkaListener(topics = "PATIENT_EMERGENCY_DECLARED", groupId = "notification-service-family-group", properties = "auto.offset.reset=latest")
+    @KafkaListener(topics = "PATIENT_EMERGENCY_DECLARED", groupId = GivenUpEvents.FAMILY_GROUP, properties = "auto.offset.reset=latest")
     public void messageFamilyOfEmergency(ConsumerRecord<String, String> record) throws JsonProcessingException {
         PatientEmergencyDeclaredEvent event = objectMapper.readValue(record.value(), PatientEmergencyDeclaredEvent.class);
         String key = IdempotencyKeys.fromRecord(record);
@@ -155,6 +155,7 @@ public class ClinicalEventConsumer {
         Optional<NextOfKinResponse> lookup = nextOfKinClient.getPrimaryNextOfKin(patientId);
         if (lookup.isEmpty()) {
             log.warn("Patient {} is unknown to patient-service — cannot send {} notification", patientId, eventType);
+            notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType, "the patient is not known to patient-service", patientId);
             return;
         }
         NextOfKinResponse kin = lookup.get();
@@ -165,7 +166,7 @@ public class ClinicalEventConsumer {
             notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType,
                     "NONE_VERIFIED".equals(kin.getReason())
                             ? "not verified: no next of kin has verified their phone and agreed to messages"
-                            : "no next of kin recorded");
+                            : "no next of kin recorded", patientId);
             return;
         }
 

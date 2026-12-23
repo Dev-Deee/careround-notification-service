@@ -65,7 +65,7 @@ class NextOfKinNotificationTest {
         UUID patient = UUID.randomUUID();
         when(kin.getPrimaryNextOfKin(patient)).thenReturn(Optional.of(NextOfKinResponse.newBuilder().setReason("NONE_VERIFIED").build()));
         consumer.handleReviewCompleted(new ConsumerRecord<>("PATIENT_REVIEW_COMPLETED", 0, 0, "k", "{\"patientId\":\"" + patient + "\"}"));
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), contains("not verified"));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), contains("not verified"), eq(patient));
         verify(notifications, never()).send(any(), any(), any(), any(), any());
     }
 
@@ -97,5 +97,13 @@ class NextOfKinNotificationTest {
         assertThat(messages.text("NOK_VERIFICATION_REQUESTED", "yo", Map.of("code", "012345"))).contains("012345");
         template("NOK_VERIFICATION_REQUESTED", "yo", "koodu: {code}");
         assertThat(messages.text("NOK_VERIFICATION_REQUESTED", " Yoruba ", Map.of("code", "012345"))).isEqualTo("koodu: 012345");
+    }
+
+    @Test
+    void aPatientNobodyKnowsIsRecordedToo() throws Exception {
+        UUID patient = UUID.randomUUID();
+        when(kin.getPrimaryNextOfKin(patient)).thenReturn(Optional.empty());
+        consumer.handleReviewCompleted(new ConsumerRecord<>("PATIENT_REVIEW_COMPLETED", 0, 0, "k", "{\"patientId\":\"" + patient + "\"}"));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), contains("not known"), eq(patient));
     }
 }

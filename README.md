@@ -170,7 +170,7 @@ are never logged at WARN/ERROR.
 
 ## Failed events and the `-dlt` topics
 
-When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). An alert is only given up on when the event itself is unusable. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
+When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). An alert is only given up on when the event itself is unusable. Family messages and emergency events are first recorded for the admins (see *Admin: delivery log*). **Nothing consumes the `-dlt` topics.** A family message is resent through the admin endpoint; replaying its dead letter does nothing. Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
 
 **1. See what is there (key | value):**
 
@@ -220,7 +220,20 @@ See `postman/` (on the `docs/postman-notification` branch until merged).
 `PATIENT_REVIEW_COMPLETED` is read with the new `roundPublicId`; its `roundId` (round internal id) is
 **deprecated**.
 
-PRD `POST /admin/notifications/{id}/resend` is not built yet (not in this phase); the list is the read half.
+Items also carry `patientId`, `resentAt` and `resentBy`; `failureReason` stays after a resend.
+
+**Every family message that is given up on, for any reason, is saved as FAILED with its cause.** While the database is away the
+event is tried again until that record can be saved.
+
+`POST /api/v1/admin/notifications/{id}/resend` (any ADMIN) sends a FAILED family message now, to the contact who is verified
+now → 204. It is refused with 409 and a `code`: `EMERGENCY_OVER` (round-service is asked just before sending),
+`EMERGENCY_UNKNOWN`, `NO_VERIFIED_CONTACT`, `ALREADY_SENT`, `NOT_RESENDABLE` (codes and activation links are requested anew; rows
+from before this version name no patient). 503 when round-service or patient-service cannot be asked: nothing is sent.
+
+`GET /api/v1/admin/notifications/failed-alerts?page&size` lists emergency events that ended in the dead letters, so that no ward
+alert was raised (or, for `PATIENT_EMERGENCY_RESOLVED`, taken off): `id`, `eventId`, `eventType`, `patientId`, `wardId`, `cause`,
+`failedAt`, `alertRaisedSince`. Each is also logged at ERROR, and a lost declaration is pushed to `/topic/admin/alerts` as
+`ALERT_ESCALATED` with a null `alertId` (there is no alert to acknowledge: **contact the ward**).
 
 ## Errors
 
