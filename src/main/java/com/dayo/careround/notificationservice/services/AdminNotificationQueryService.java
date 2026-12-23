@@ -53,7 +53,7 @@ public class AdminNotificationQueryService {
     public PageResponse<FailedAlertResponse> failedAlerts(Integer page, Integer size) {
         return PageResponse.of(failedAlertRepository.findAll(pageable(page, size, "failedAt")), f -> new FailedAlertResponse(f.getId(),
                 f.getSourceEventId(), f.getEventType(), f.getPatientId(), f.getWardId(), f.getCause(), f.getFailedAt(),
-                alertRepository.existsBySourceEventId(f.getSourceEventId())));
+                "PATIENT_EMERGENCY_DECLARED".equals(f.getEventType()) ? alertRepository.existsBySourceEventId(f.getSourceEventId()) : null));
     }
 
     private static PageRequest pageable(Integer page, Integer size, String newestBy) {
