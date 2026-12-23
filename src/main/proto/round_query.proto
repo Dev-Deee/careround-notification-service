@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package careround.round;
+
+option java_package = "com.dayo.careround.roundservice.grpc";
+option java_multiple_files = true;
+
+// Served by round-service (gRPC port 9096) for notification-service: where a manually escalated round belongs.
+service RoundQueryService {
+  rpc GetRoundWard (RoundWardRequest) returns (RoundWardResponse);
+}
+
+message RoundWardRequest {
+  string round_id = 1; // the round's publicId
+}
+
+message RoundWardResponse {
+  bool found = 1;
+  string ward_id = 2; // empty when not found
+}

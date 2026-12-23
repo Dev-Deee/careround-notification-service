@@ -11,6 +11,7 @@ import com.dayo.careround.notificationservice.dto.response.EscalationResponse;
 import com.dayo.careround.notificationservice.exception.AlertNotFoundException;
 import com.dayo.careround.notificationservice.exception.DownstreamServiceUnavailableException;
 import com.dayo.careround.notificationservice.exception.EscalationNotFoundException;
+import com.dayo.careround.notificationservice.grpc.EscalationTargetClient;
 import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,8 +34,9 @@ import static org.mockito.Mockito.*;
 class EscalationServiceTest {
 
     private final LadderHarness h = new LadderHarness();
+    private final EscalationTargetClient targets = mock(EscalationTargetClient.class);
     private final EscalationService service =
-            new EscalationService(h.escalations, h.alerts, h.charge, h.publisher, h.tx, h.clock);
+            new EscalationService(h.escalations, h.alerts, h.charge, targets, h.publisher, h.tx, h.clock);
     private final UUID adminId = UUID.randomUUID();
     private final CareRoundPrincipal admin = new CareRoundPrincipal(adminId, "ADMIN", null, null);
     private final CareRoundPrincipal charge = new CareRoundPrincipal(h.chargeNurse, "NURSE", "STAFF_NURSE", h.ward);
@@ -68,7 +70,7 @@ class EscalationServiceTest {
     }
 
     @Test
-    void taskAndRoundAreStoredWithoutALookup() {
+    void aNursesTaskAndRoundAreStoredWithoutALookup() {
         UUID task = UUID.randomUUID(), round = UUID.randomUUID();
         escalate(EscalationTargetType.TASK, task, charge);
         escalate(EscalationTargetType.ROUND, round, charge);
@@ -76,6 +78,19 @@ class EscalationServiceTest {
         assertThat(h.published).extracting(AlertMessage::taskPublicId).containsExactly(task, null);
         assertThat(h.escalationRows).extracting(Escalation::getTargetId).containsExactly(task, round);
         assertThat(h.escalationRows).extracting(Escalation::getWardId).containsOnly(h.ward);
+        verifyNoInteractions(targets);
+    }
+
+    @Test
+    void anAdminsTaskAndRoundTakeTheWardOfTheirTarget() {
+        UUID task = UUID.randomUUID(), round = UUID.randomUUID(), roundWard = UUID.randomUUID(), unknown = UUID.randomUUID();
+        when(targets.findWardId(EscalationTargetType.TASK, task)).thenReturn(Optional.of(h.ward));
+        when(targets.findWardId(EscalationTargetType.ROUND, round)).thenReturn(Optional.of(roundWard));
+        when(targets.findWardId(EscalationTargetType.TASK, unknown)).thenReturn(Optional.empty());
+        assertThat(escalate(EscalationTargetType.TASK, task, admin).wardId()).isEqualTo(h.ward);
+        assertThat(escalate(EscalationTargetType.ROUND, round, admin).wardId()).isEqualTo(roundWard);
+        assertThat(escalate(EscalationTargetType.TASK, unknown, admin).wardId()).isNull(); // still escalated
+        assertThat(h.published).extracting(AlertMessage::wardId).containsExactly(h.ward, roundWard, null);
     }
 
     @Test

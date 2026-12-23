@@ -14,6 +14,7 @@ import com.dayo.careround.notificationservice.dto.response.PageResponse;
 import com.dayo.careround.notificationservice.exception.AlertNotFoundException;
 import com.dayo.careround.notificationservice.exception.EscalationNotFoundException;
 import com.dayo.careround.notificationservice.grpc.ChargeNurseClient;
+import com.dayo.careround.notificationservice.grpc.EscalationTargetClient;
 import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
 import com.dayo.careround.notificationservice.services.AlertPublisher;
 import jakarta.persistence.criteria.Predicate;
@@ -46,6 +47,7 @@ public class EscalationService {
     private final EscalationRepository escalationRepository;
     private final AlertRepository alertRepository;
     private final ChargeNurseClient chargeNurseClient;
+    private final EscalationTargetClient escalationTargetClient;
     private final AlertPublisher alertPublisher;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -54,9 +56,12 @@ public class EscalationService {
         Alert alert = request.targetType() != EscalationTargetType.ALERT ? null
                 : alertRepository.findByPublicId(request.targetId())
                 .orElseThrow(() -> new AlertNotFoundException("No alert with that id"));
-        // A TASK or ROUND belongs to another service and is not looked up: the ward is the caller's own.
+        // A TASK or ROUND belongs to another service. A nurse's is taken to be of their own ward (not looked up); an admin
+        // has no ward, so it comes from the target.
         UUID wardId = alert != null ? alert.getWardId() : caller.assignedWardId();
         requireChargeOrAdmin(wardId, caller);
+        UUID targetWardId = alert == null && "ADMIN".equals(caller.role())
+                ? escalationTargetClient.findWardId(request.targetType(), request.targetId()).orElse(null) : wardId;
 
         return transactionTemplate.execute(tx -> {
             Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
@@ -66,7 +71,7 @@ public class EscalationService {
             e.setTargetType(request.targetType().name());
             e.setTargetId(request.targetId());
             e.setAlertPublicId(alert == null ? null : alert.getPublicId());
-            e.setWardId(wardId);
+            e.setWardId(targetWardId);
             e.setLevel(2);
             e.setReason(request.reason());
             e.setCreatedAt(now);
@@ -74,11 +79,11 @@ public class EscalationService {
             String eventId = "escalation-" + e.getPublicId();
             alertPublisher.publishAfterCommit(alert != null ? EscalationLadder.escalatedMessage(alert, eventId, now)
                     : new AlertMessage(AlertMessage.SCHEMA_VERSION, AlertMessage.ALERT_ESCALATED, null, eventId,
-                    request.targetType().name(), wardId, null, now, null, null, AlertSeverity.CRITICAL.name(), null,
+                    request.targetType().name(), targetWardId, null, now, null, null, AlertSeverity.CRITICAL.name(), null,
                     request.targetType() == EscalationTargetType.TASK ? request.targetId() : null, 2));
             // Ids only: the reason is free text and stays out of the log and of Redis.
             log.info("AUDIT escalation {} created by {} ({}): {} {} ward {}", e.getPublicId(), caller.userId(), caller.role(),
-                    e.getTargetType(), e.getTargetId(), wardId);
+                    e.getTargetType(), e.getTargetId(), targetWardId);
             return toResponse(e);
         });
     }
