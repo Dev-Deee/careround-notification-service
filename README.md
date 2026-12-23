@@ -138,7 +138,9 @@ it is about (emergency, overdue task, overdue medication), at any level: the lad
 `PATIENT_DISCHARGED`, open automatic escalations are resolved ("Patient discharged"), and `ALERT_RESOLVED` is announced
 once per alert. It uses the same `handled_events` row as the other stop events, key `patient-discharged:{patientPublicId}`
 (handledAt = dischargedAt), so an alert raised later is resolved on raise if its event happened at or before the
-discharge. An event that happened after the discharge (for example a new emergency) is not silenced. No next-of-kin
+discharge. An event that happened after the discharge (for example a new emergency) is not silenced. Alerts store
+their event's time (`alerts.occurred_at`, nullable, added by Hibernate; older rows use `created_at`), so this also holds
+when the discharge arrives late or is redelivered. No next-of-kin
 message is sent for a discharge (needs the consent work).
 
 ## Escalations REST (FR-8.5, FR-12.2)

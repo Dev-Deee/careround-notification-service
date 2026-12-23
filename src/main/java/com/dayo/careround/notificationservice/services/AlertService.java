@@ -20,6 +20,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -168,6 +169,7 @@ public class AlertService {
                 alert.setSeverity(spec.severity());
                 alert.setRequiresAck(spec.requiresAck());
                 alert.setTaskPublicId(spec.taskPublicId());
+                alert.setOccurredAt(spec.occurredAt().truncatedTo(ChronoUnit.MICROS));
                 escalationLadder.start(alert);
                 alertRepository.saveAndFlush(alert);
                 alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_RAISED, alert, spec.occurredAt()));

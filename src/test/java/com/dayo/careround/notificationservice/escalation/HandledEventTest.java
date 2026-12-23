@@ -369,6 +369,33 @@ class HandledEventTest {
         assertThat(a.getEscalationStoppedAt()).isNull();
     }
 
+    @Test
+    void aRedeliveredDischargeDoesNotSilenceALaterEvent() {
+        java.time.Instant dischargedAt = h.clock.instant();
+        Alert before = h.raise("task-overdue-1", null, true, h.ward);
+        discharge(dischargedAt);
+        h.tick(5);
+        Alert after = h.wardAlert();
+
+        discharge(dischargedAt); // redelivered
+
+        assertThat(resolvedIds()).containsExactly(before.getPublicId());
+        assertThat(after.getEscalationStoppedAt()).isNull();
+        assertThat(after.getResolvedAt()).isNull();
+    }
+
+    @Test
+    void anEarlierEventRaisedLateIsStillStoppedByTheDischarge() {
+        java.time.Instant dischargedAt = h.clock.instant();
+        h.tick(5); // the overdue event waited on its topic: raised after the discharge, before the discharge is consumed
+        Alert late = h.raise("task-overdue-1", null, true, h.ward);
+        late.setOccurredAt(dischargedAt.minusSeconds(1));
+
+        discharge(dischargedAt);
+
+        assertThat(late.getEscalationStopReason()).isEqualTo("PATIENT_DISCHARGED");
+    }
+
     // --- races ---
 
     private static void race(Runnable... actions) throws Exception {

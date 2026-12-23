@@ -100,6 +100,10 @@ public class Alert {
     @Column
     private Instant resolvedAt;
 
+    // When the source event happened (createdAt is when the alert was raised). Null on older rows and on level-1 copies.
+    @Column
+    private Instant occurredAt;
+
     public int levelOrZero() {
         return escalationLevel == null ? 0 : escalationLevel;
     }

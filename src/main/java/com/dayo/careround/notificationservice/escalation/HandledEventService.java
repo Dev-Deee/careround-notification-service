@@ -56,7 +56,8 @@ public class HandledEventService {
         handleTask(taskPublicId, StopReason.TASK_COMPLETED, completedBy, at);
     }
 
-    // PATIENT_DISCHARGED: every unresolved alert of the patient that must be acknowledged, whatever it is about.
+    // PATIENT_DISCHARGED: every unresolved alert of the patient that must be acknowledged, whatever it is about, for an
+    // event up to the discharge. A later event stays open, also when the discharge is redelivered.
     public void patientDischarged(UUID patientPublicId, UUID dischargedBy, Instant dischargedAt) {
         if (patientPublicId == null) {
             throw new IllegalArgumentException("PATIENT_DISCHARGED without a patientPublicId");
@@ -115,17 +116,18 @@ public class HandledEventService {
 
     private void apply(HandledEvent event) {
         StopReason reason = StopReason.valueOf(event.getReason());
-        for (String sourceEvent : sourceEventsOf(event.getMatchKey(), reason)) {
+        for (String sourceEvent : sourceEventsOf(event, reason)) {
             transactionTemplate.executeWithoutResult(tx ->
                     ladder.onHandled(alertGroups.lock(sourceEvent), reason, event.getHandledBy(), event.getHandledAt()));
         }
     }
 
-    private Iterable<String> sourceEventsOf(String matchKey, StopReason reason) {
+    private Iterable<String> sourceEventsOf(HandledEvent event, StopReason reason) {
+        String matchKey = event.getMatchKey();
         if (reason == StopReason.EMERGENCY_RESOLVED) return List.of(matchKey);
         if (reason == StopReason.PATIENT_DISCHARGED) {
             UUID patient = UUID.fromString(matchKey.substring(DISCHARGED.length()));
-            return alertRepository.findUnresolvedSourceEventIdsByPatient(patient).stream()
+            return alertRepository.findUnresolvedSourceEventIdsByPatient(patient, event.getHandledAt()).stream()
                     .map(AlertGroup::sourceEventOf).collect(Collectors.toCollection(java.util.TreeSet::new));
         }
         List<AlertType> types = reason == StopReason.TASK_COMPLETED ? List.of(AlertType.TASK_OVERDUE)
