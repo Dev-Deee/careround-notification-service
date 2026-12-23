@@ -113,7 +113,7 @@ once, makes one copy and one `Escalation`, and stops for both.
   alert (originals and copy) with its `alertId`, to that alert's own channel. Handled is not acknowledged: the alerts stay
   unacknowledged and can still be acknowledged.
 - The first stop is recorded: `escalationStoppedAt`, `escalationStoppedBy`, `escalationStopReason` (`ACKNOWLEDGED`,
-  `EMERGENCY_RESOLVED`, `MEDICATION_ADMINISTERED`, `TASK_COMPLETED`).
+  `EMERGENCY_RESOLVED`, `MEDICATION_ADMINISTERED`, `TASK_COMPLETED`, `PATIENT_DISCHARGED`).
 - **Order of arrival.** The overdue and handled events are on different topics, so a handled event can be consumed
   first. It is recorded in `handled_events` before alerts are looked up, and raising an alert checks that table after
   its commit, so the alert is resolved either way. One row per handled emergency, administered medication and late
