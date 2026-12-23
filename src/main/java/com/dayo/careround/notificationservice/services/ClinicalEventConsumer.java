@@ -50,8 +50,11 @@ public class ClinicalEventConsumer {
         });
     }
 
-    // Only the ward's alert: nothing about the family may delay it or the next emergency.
-    @KafkaListener(topics = "PATIENT_EMERGENCY_DECLARED", groupId = "notification-service-group")
+    // Only the ward's alert: nothing about the family may delay it or the next emergency. Its own group, because a group reads
+    // nothing while it waits for any of its members, and a short session: after Kafka hangs or this service crashes, Kafka
+    // waits that long for the connection that is gone (45 s by default).
+    @KafkaListener(topics = "PATIENT_EMERGENCY_DECLARED", groupId = "notification-service-emergency-group",
+            properties = {"session.timeout.ms=10000", "heartbeat.interval.ms=3000"})
     public void handleEmergencyDeclared(ConsumerRecord<String, String> record) throws JsonProcessingException {
         ListenerErrors.asExceptions(() -> {
             PatientEmergencyDeclaredEvent event = objectMapper.readValue(record.value(), PatientEmergencyDeclaredEvent.class);

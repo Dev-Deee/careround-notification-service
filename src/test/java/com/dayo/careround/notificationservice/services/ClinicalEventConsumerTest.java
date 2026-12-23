@@ -105,4 +105,15 @@ class ClinicalEventConsumerTest {
         assertThat(family.groupId()).isNotEqualTo(ward.groupId()); // in one group each event would reach only one of them
         assertThat(family.properties()).containsExactly("auto.offset.reset=latest");
     }
+
+    @Test
+    void theWardsAlertSharesItsGroupWithNoOtherListenerAndKafkaGivesUpOnALostConnectionSoon() throws Exception {
+        KafkaListener ward = ClinicalEventConsumer.class.getMethod("handleEmergencyDeclared", ConsumerRecord.class).getAnnotation(KafkaListener.class);
+        var sameGroup = java.util.stream.Stream.of(ClinicalEventConsumer.class, UserEventConsumer.class)
+                .flatMap(c -> java.util.Arrays.stream(c.getMethods()))
+                .map(m -> m.getAnnotation(KafkaListener.class))
+                .filter(l -> l != null && l.groupId().equals(ward.groupId()));
+        assertThat(sameGroup).hasSize(1);
+        assertThat(ward.properties()).containsExactlyInAnyOrder("session.timeout.ms=10000", "heartbeat.interval.ms=3000");
+    }
 }
