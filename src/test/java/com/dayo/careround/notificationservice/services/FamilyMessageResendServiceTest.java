@@ -90,7 +90,7 @@ class FamilyMessageResendServiceTest {
 
     @Test
     void aContactWhoIsNotVerifiedNowGetsNothing() {
-        when(kin.getPrimaryNextOfKin(patient)).thenReturn(Optional.of(NextOfKinResponse.newBuilder().setReason("NONE_VERIFIED").build()));
+        when(kin.getPrimaryNextOfKin(patient)).thenReturn(Optional.of(NextOfKinResponse.newBuilder().setReason("NONE_VERIFIED").setPhone("+2348030000000").build()));
         refused("NO_VERIFIED_CONTACT");
     }
 
