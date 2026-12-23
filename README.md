@@ -66,7 +66,8 @@ Message (`schemaVersion: 1`, additive only, ids only):
   "type": "PATIENT_EMERGENCY_DECLARED", "wardId": "<ward publicId or null>", "patientId": "<patient publicId>",
   "occurredAt": "<ISO-8601>", "acknowledgedBy": "<userId or null>",
   "targetUserId": "<userId or null>", "severity": "CRITICAL | HIGH | INFO", "requiresAck": true,
-  "taskPublicId": "<care task publicId or null>", "escalationLevel": 0 }
+  "taskPublicId": "<care task publicId or null>", "escalationLevel": 0,
+  "escalatedAlertId": "<alertId of the ALERT_ESCALATED this closes for the admins, or null>" }
 ```
 
 A resolved emergency publishes the ward-wide `ALERT_RESOLVED` as before (`alertId` null, `eventId`
