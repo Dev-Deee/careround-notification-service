@@ -169,7 +169,7 @@ are never logged at WARN/ERROR.
 
 ## Failed events and the `-dlt` topics
 
-When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
+When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. One exception: `PATIENT_EMERGENCY_DECLARED` is retried every 2 s for as long as the database cannot be reached. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
 
 **1. See what is there (key | value):**
 
