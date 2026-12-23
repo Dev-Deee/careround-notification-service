@@ -54,7 +54,7 @@ class LadderHarness {
 
     static class MemoryQueue implements EscalationQueue {
         final Map<UUID, Instant> members = new ConcurrentHashMap<>();
-        volatile boolean down;
+        volatile boolean down, claimDown;
         private void check() { if (down) throw new IllegalStateException("redis down"); }
         public void schedule(UUID id, Instant at) { check(); members.put(id, at); }
         public void remove(UUID id) { check(); members.remove(id); }
@@ -63,7 +63,7 @@ class LadderHarness {
             return members.entrySet().stream().filter(e -> !e.getValue().isAfter(now))
                     .sorted(Comparator.comparing(Map.Entry::getValue)).limit(limit).map(Map.Entry::getKey).toList();
         }
-        public boolean claim(UUID id) { check(); return members.remove(id) != null; }
+        public boolean claim(UUID id) { check(); if (claimDown) throw new IllegalStateException("redis down"); return members.remove(id) != null; }
     }
 
     private final ReentrantLock rowLock = new ReentrantLock();

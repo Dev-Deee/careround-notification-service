@@ -372,6 +372,19 @@ class EscalationLadderTest {
     }
 
     @Test
+    void aFailureWhileClaimingAlsoFallsBackAndFlappingScansAtMostEveryTenSeconds() {
+        Alert a = h.wardAlert();
+        h.queue.claimDown = true; // due() answers, claim() fails: Redis comes and goes
+        h.tick(90);
+        assertThat(a.levelOrZero()).isEqualTo(1);
+        h.tick(90);
+        clearInvocations(h.alerts);
+        h.queue.members.put(UUID.randomUUID(), LadderHarness.T0); // always something due
+        for (int i = 0; i < 10; i++) h.tick(2); // 20 s: two scans of each kind
+        verify(h.alerts, atMost(4)).findOpenLadders(any());
+    }
+
+    @Test
     void redisLosingItsDataMidLadderIsRepaired() {
         Alert a = h.wardAlert();
         h.tick(90);

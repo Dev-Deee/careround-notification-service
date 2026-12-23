@@ -23,7 +23,10 @@ public class EscalationWorker {
     private final EscalationLadder ladder;
     private final EscalationProperties properties;
     private final Clock clock;
-    private volatile Instant lastFallbackAt; // set while the queue is unreachable
+    // Only the poll uses these. Both database scans keep their own interval, also when Redis comes and goes.
+    private volatile boolean queueLost;
+    private volatile Instant lastFallbackAt;
+    private volatile Instant lastRequeueAt;
 
     @Scheduled(fixedDelayString = "${app.escalation.poll-ms:2000}", scheduler = EscalationSchedulerConfig.SCHEDULER)
     public void poll() {
@@ -35,9 +38,10 @@ public class EscalationWorker {
             advanceFromDatabase();
             return;
         }
-        if (lastFallbackAt != null) { // the queue is back: put every open ladder on it, also those raised meanwhile
-            lastFallbackAt = null;
+        if (queueLost && isDue(lastRequeueAt)) { // it is back: put every open ladder on it, also those raised meanwhile
+            lastRequeueAt = clock.instant();
             reconcile();
+            queueLost = false; // only now: if Postgres failed, a later poll tries again
         }
         for (UUID id : due) {
             boolean claimed;
@@ -88,11 +92,16 @@ public class EscalationWorker {
         log.info("Escalation reconciliation: {} open, {} queued, advanced {}", open.size(), queued, results);
     }
 
+    private boolean isDue(Instant last) {
+        return last == null || !clock.instant().isBefore(last.plusMillis(properties.getFallbackPollMs()));
+    }
+
     // Only while Redis is unreachable, and at most every fallback-poll-ms. A step taken here is not repeated when Redis
     // returns: every step re-checks the alert under its row lock.
     private void advanceFromDatabase() {
+        queueLost = true;
+        if (!isDue(lastFallbackAt)) return;
         Instant now = clock.instant();
-        if (lastFallbackAt != null && now.isBefore(lastFallbackAt.plusMillis(properties.getFallbackPollMs()))) return;
         lastFallbackAt = now;
         for (Alert alert : ladder.openLadders(now)) {
             if (ladder.dueAt(alert).isAfter(now)) continue;
