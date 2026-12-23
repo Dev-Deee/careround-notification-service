@@ -22,7 +22,8 @@ class ClinicalEventConsumerTest {
 
     private final AlertService alerts = mock(AlertService.class);
     private final HandledEventService handled = mock(HandledEventService.class);
-    private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(mock(NextOfKinClient.class),
+    private final NextOfKinClient kin = mock(NextOfKinClient.class);
+    private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(kin,
             mock(NotificationService.class), alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper());
     private final UUID patient = UUID.randomUUID(), task = UUID.randomUUID(), actor = UUID.randomUUID();
     private static final String AT = "2026-01-01T10:00:00Z";
@@ -84,5 +85,24 @@ class ClinicalEventConsumerTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                 consumer.handlePatientDischarged(record("PATIENT_DISCHARGED", "k", "{\"wardId\":null}")))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theWardsAlertNeverWaitsForTheFamilysMessage() throws Exception {
+        var event = record("PATIENT_EMERGENCY_DECLARED", "emergency-declared-1", "{\"patientId\":\"%s\",\"wardId\":null}".formatted(patient));
+        when(kin.getPrimaryNextOfKin(patient)).thenThrow(new IllegalStateException("patient-service down"));
+        consumer.handleEmergencyDeclared(event);
+        verify(alerts).raiseEmergencyAlert(any(), eq("emergency-declared-1"));
+        verifyNoInteractions(kin);
+
+        clearInvocations(alerts);
+        assertThatThrownBy(() -> consumer.messageFamilyOfEmergency(event)).isInstanceOf(FamilyMessageException.class);
+        verifyNoInteractions(alerts);
+
+        KafkaListener ward = ClinicalEventConsumer.class.getMethod("handleEmergencyDeclared", ConsumerRecord.class).getAnnotation(KafkaListener.class);
+        KafkaListener family = ClinicalEventConsumer.class.getMethod("messageFamilyOfEmergency", ConsumerRecord.class).getAnnotation(KafkaListener.class);
+        assertThat(family.topics()).isEqualTo(ward.topics());
+        assertThat(family.groupId()).isNotEqualTo(ward.groupId()); // in one group each event would reach only one of them
+        assertThat(family.properties()).containsExactly("auto.offset.reset=latest");
     }
 }
