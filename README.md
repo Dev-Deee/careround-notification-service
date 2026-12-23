@@ -25,6 +25,9 @@ Kafka record key, and `ALERT_RAISED` is published to the Redis channel `app.aler
 - `wardId` comes from the event; if it is null, patient-service `PatientExists` (`ward_id`) is asked. If it is still
   unknown the alert has `wardUnresolved=true`, `wardId` null, and realtime routes it to `/topic/admin/alerts`.
 - A redelivered or replayed event finds its `sourceEventId` and creates/publishes nothing.
+- The ward's alert is raised by a listener alone in its group (`notification-service-emergency-group`, 10 s session), so
+  no other listener can hold it up while Kafka rebalances. At its first start the group reads the topic from the
+  beginning; events that already have an alert are skipped.
 - The next-of-kin SMS is sent by a second listener in its own group (`notification-service-family-group`), so a slow or
   failing SMS delays no alert. Only that listener's failures are retried and dead-lettered as described below.
 - Redis is fire-and-forget (500 ms timeouts). A failed publish is logged at ERROR and never fails the listener; the Alert
@@ -152,7 +155,7 @@ alert is acknowledged. No next-of-kin message is sent for a discharge (needs the
 
 | Endpoint | Who | |
 |---|---|---|
-| `POST /api/v1/escalations` `{targetType: ALERT\|TASK\|ROUND, targetId, reason}` | the ward's active charge nurse, ADMIN | 201, OPEN, `ALERT_ESCALATED` to the admin topic. ALERT must exist (404) and its ward is the ward checked. **TASK and ROUND ids are stored unchecked**, with the caller's assigned ward. `reason` required, max 1000; never logged or published |
+| `POST /api/v1/escalations` `{targetType: ALERT\|TASK\|ROUND, targetId, reason}` | the ward's active charge nurse, ADMIN | 201, OPEN, `ALERT_ESCALATED` to the admin topic. ALERT must exist (404) and its ward is the ward checked. **TASK and ROUND ids are stored unchecked**: from a nurse with their assigned ward, from an admin with the ward of the task or round (none, and a WARN, if it cannot be found). `reason` required, max 1000; never logged or published |
 | `GET /api/v1/escalations?status&wardId&page&size` | ADMIN all; active charge nurse: those they raised, and those of their ward's alerts | newest first, `{items,page,size,total}`, `size` 20 (max 100) |
 | `PUT /api/v1/escalations/{publicId}/resolve` `{resolutionNote?}` | ADMIN | idempotent: a repeat returns the first resolution. Publishes nothing |
 
@@ -169,7 +172,7 @@ are never logged at WARN/ERROR.
 
 ## Failed events and the `-dlt` topics
 
-When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). An alert is only given up on when the event itself is unusable. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
+When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). A failure that is not the database's (an unusable event, a programming error) still stops after the four retries. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
 
 **1. See what is there (key | value):**
 
@@ -183,6 +186,7 @@ docker exec careround-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap
 docker exec careround-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic PATIENT_EMERGENCY_DECLARED-dlt --from-beginning --timeout-ms 5000 --formatter-property print.headers=true --formatter-property print.value=false | strings | grep -oE 'kafka_dlt-exception-cause-fqcn:[^,]+'
 ```
 
+- For a failed family message the exception is `FamilyMessageException`, with the real cause in its message. **Before replaying one, check that the emergency is still going on:** the text says "contact the ward immediately".
 - A transient cause such as `io.grpc.StatusRuntimeException` (patient or auth service down) can be replayed once the dependency is back.
 - A poison message (`JsonParseException`, `IllegalArgumentException`) fails again until the producer data is fixed. Don't replay it.
 
