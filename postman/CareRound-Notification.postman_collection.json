@@ -650,7 +650,97 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });"
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "pm.environment.set('nextOfKinId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send the contact a one-time code (202)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{nurseAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{patientBaseUrl}}/api/v1/patients/{{patientPublicId}}/next-of-kin/{{nextOfKinId}}/verification-code",
+              "host": [
+                "{{patientBaseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "patients",
+                "{{patientPublicId}}",
+                "next-of-kin",
+                "{{nextOfKinId}}",
+                "verification-code"
+              ]
+            },
+            "description": "The code goes to the contact by SMS only. It is never returned, logged or put on Kafka."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202', function () { pm.response.to.have.status(202); });",
+                  "pm.test('The answer holds no code', function () { pm.expect(pm.response.json()).to.not.have.property('code'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MANUAL STEP - verify the contact with the code (200)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{nurseAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{nextOfKinCode}}\"\n}"
+            },
+            "url": {
+              "raw": "{{patientBaseUrl}}/api/v1/patients/{{patientPublicId}}/next-of-kin/{{nextOfKinId}}/verify",
+              "host": [
+                "{{patientBaseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "patients",
+                "{{patientPublicId}}",
+                "next-of-kin",
+                "{{nextOfKinId}}",
+                "verify"
+              ]
+            },
+            "description": "Set nextOfKinCode in the environment to the code the contact read back. With SMS off no code is delivered, so the contact stays unverified and folders 04 and 05 record \"not verified\" instead of a message."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 and VERIFIED', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().consentStatus).to.eql('VERIFIED'); });"
                 ]
               }
             }
