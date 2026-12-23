@@ -94,7 +94,8 @@ class LadderHarness {
     final AlertQueryService query = new AlertQueryService(alerts, publisher, groups, ladder);
     final EscalationWorker worker = new EscalationWorker(queue, ladder, properties, clock);
 
-    final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID(), task = UUID.randomUUID();
+    final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID(), task = UUID.randomUUID(),
+            patient = UUID.randomUUID();
 
     LadderHarness() {
         when(alerts.findByPublicId(any())).thenAnswer(i -> Optional.ofNullable(alertRows.get(i.<UUID>getArgument(0))));
@@ -103,6 +104,11 @@ class LadderHarness {
                 .filter(a -> i.<java.util.Collection<String>>getArgument(0).contains(a.getSourceEventId())).toList());
         when(alerts.findSourceEventIdsByTask(any(), any())).thenAnswer(i -> alertRows.values().stream()
                 .filter(a -> i.getArgument(0).equals(a.getTaskPublicId()) && i.<java.util.Collection<AlertType>>getArgument(1).contains(a.getType()))
+                .map(Alert::getSourceEventId).toList());
+        // The same conditions as the JPQL.
+        when(alerts.findUnresolvedSourceEventIdsByPatient(any(), any())).thenAnswer(i -> alertRows.values().stream()
+                .filter(a -> i.getArgument(0).equals(a.getPatientId()) && a.getResolvedAt() == null && !Boolean.FALSE.equals(a.getRequiresAck())
+                        && i.<java.util.Collection<AlertType>>getArgument(1).contains(a.getType()))
                 .map(Alert::getSourceEventId).toList());
         when(handledEvents.existsById(any())).thenAnswer(i -> handledRows.containsKey(i.<String>getArgument(0)));
         when(handledEvents.findById(any())).thenAnswer(i -> Optional.ofNullable(handledRows.get(i.<String>getArgument(0))));
@@ -154,7 +160,7 @@ class LadderHarness {
         if (!source.startsWith("emergency")) a.setTaskPublicId(task);
         a.setSourceEventId(source);
         a.setWardId(wardId);
-        a.setPatientId(UUID.randomUUID());
+        a.setPatientId(patient);
         a.setTargetUserId(target);
         a.setSeverity(AlertSeverity.HIGH);
         a.setRequiresAck(requiresAck);

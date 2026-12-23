@@ -83,7 +83,7 @@ public class AlertService {
      */
     public void raiseMedicationOverdue(MedicationOverdueEvent event, String recordKey) {
         createMedicationOverdueAlerts(event, recordKey);
-        handledEventService.applyToRaised(recordKey, event.taskPublicId());
+        handledEventService.applyToRaised(recordKey, event.taskPublicId(), event.patientId());
     }
 
     private void createMedicationOverdueAlerts(MedicationOverdueEvent event, String recordKey) {
@@ -116,7 +116,7 @@ public class AlertService {
     // One HIGH ward alert (targetUserId null); no ward -> wardUnresolved, routed to admins.
     public void raiseTaskOverdue(TaskOverdueEvent event, String recordKey) {
         createTaskOverdueAlert(event, recordKey);
-        handledEventService.applyToRaised(recordKey, event.taskPublicId());
+        handledEventService.applyToRaised(recordKey, event.taskPublicId(), event.patientId());
     }
 
     private void createTaskOverdueAlert(TaskOverdueEvent event, String recordKey) {

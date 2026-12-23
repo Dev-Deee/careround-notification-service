@@ -69,4 +69,20 @@ class ClinicalEventConsumerTest {
         assertThat(ClinicalEventConsumer.class.getMethod("handleTaskCompleted", ConsumerRecord.class)
                 .getAnnotation(KafkaListener.class).topics()).containsExactly("TASK_COMPLETED");
     }
+
+    @Test
+    void patientDischargedStopsThePatientsLadders() throws Exception {
+        String json = "{\"schemaVersion\":1,\"patientPublicId\":\"" + patient + "\",\"wardId\":\"" + UUID.randomUUID()
+                + "\",\"dischargedAt\":\"" + AT + "\",\"dischargedBy\":\"" + actor + "\",\"dischargeNoteId\":\"" + UUID.randomUUID() + "\"}";
+        consumer.handlePatientDischarged(record("PATIENT_DISCHARGED", "patient-discharged:" + patient + ":" + AT, json));
+        org.mockito.Mockito.verify(handled).patientDischarged(patient, actor, java.time.Instant.parse(AT));
+        org.mockito.Mockito.verifyNoInteractions(alerts);
+    }
+
+    @Test
+    void patientDischargedWithoutAPatientIsAPoisonMessage() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                consumer.handlePatientDischarged(record("PATIENT_DISCHARGED", "k", "{\"wardId\":null}")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

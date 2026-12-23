@@ -131,6 +131,18 @@ once, makes one copy and one `Escalation`, and stops for both.
 - All times come from an injected `Clock`.
 - Cancelling an overdue task does **not** stop the ladder (no event says so).
 
+### Discharge stops the overdue ladders (Phase 10c)
+
+`PATIENT_DISCHARGED` (patient-service) stops the patient's unresolved `TASK_OVERDUE` and `MEDICATION_OVERDUE` alerts at any
+level, whenever they were raised, because the discharge cancels the tasks themselves: the ladder stops with reason
+`PATIENT_DISCHARGED`, open automatic escalations are resolved ("Patient discharged"), and `ALERT_RESOLVED` is announced once
+per alert. It uses the same `handled_events` row as the other stop events, key `patient-discharged:{patientPublicId}`, so an
+overdue alert raised after the discharge is resolved on raise.
+
+An emergency alert is never stopped by a discharge. The gate refuses to discharge a patient with an active emergency, but one
+declared while the discharge is being committed gets past it: its alert keeps climbing until the emergency is resolved or the
+alert is acknowledged. No next-of-kin message is sent for a discharge (needs the consent work).
+
 ## Escalations REST (FR-8.5, FR-12.2)
 
 | Endpoint | Who | |

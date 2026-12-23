@@ -29,6 +29,8 @@ public class HandledEventService {
 
     private static final String DECLARED = "emergency-declared-";
     private static final String RESOLVED = "emergency-resolved-";
+    private static final String DISCHARGED = "patient-discharged:";
+    private static final List<AlertType> OVERDUE = List.of(AlertType.TASK_OVERDUE, AlertType.MEDICATION_OVERDUE);
 
     private final HandledEventRepository handledEventRepository;
     private final AlertRepository alertRepository;
@@ -53,6 +55,25 @@ public class HandledEventService {
 
     public void taskCompleted(UUID taskPublicId, UUID completedBy, Instant at) {
         handleTask(taskPublicId, StopReason.TASK_COMPLETED, completedBy, at);
+    }
+
+    // PATIENT_DISCHARGED: the patient's overdue-task and overdue-medication alerts, whenever they were raised, because the
+    // discharge cancels the tasks themselves. Never an emergency: one declared while the discharge was being committed is
+    // still active, and only resolving it ends its alert.
+    public void patientDischarged(UUID patientPublicId, UUID dischargedBy, Instant dischargedAt) {
+        if (patientPublicId == null) {
+            throw new IllegalArgumentException("PATIENT_DISCHARGED without a patientPublicId");
+        }
+        handle(DISCHARGED + patientPublicId, StopReason.PATIENT_DISCHARGED, dischargedBy, dischargedAt);
+    }
+
+    /** After an overdue alert has been raised: as {@link #applyToRaised(String, UUID)}, and also if the patient was discharged first. */
+    public void applyToRaised(String sourceEvent, UUID taskPublicId, UUID patientPublicId) {
+        applyToRaised(sourceEvent, taskPublicId);
+        if (patientPublicId == null) return;
+        handledEventRepository.findById(DISCHARGED + patientPublicId)
+                .ifPresent(d -> transactionTemplate.executeWithoutResult(tx -> ladder.onHandled(alertGroups.lock(sourceEvent),
+                        StopReason.PATIENT_DISCHARGED, d.getHandledBy(), d.getHandledAt())));
     }
 
     /** After an alert has been raised (or found already raised): resolves it if its event was handled first. */
@@ -100,6 +121,11 @@ public class HandledEventService {
 
     private Iterable<String> sourceEventsOf(String matchKey, StopReason reason) {
         if (reason == StopReason.EMERGENCY_RESOLVED) return List.of(matchKey);
+        if (reason == StopReason.PATIENT_DISCHARGED) {
+            UUID patient = UUID.fromString(matchKey.substring(DISCHARGED.length()));
+            return alertRepository.findUnresolvedSourceEventIdsByPatient(patient, OVERDUE).stream()
+                    .map(AlertGroup::sourceEventOf).collect(Collectors.toCollection(java.util.TreeSet::new));
+        }
         List<AlertType> types = reason == StopReason.TASK_COMPLETED ? List.of(AlertType.TASK_OVERDUE)
                 : List.of(AlertType.MEDICATION_OVERDUE, AlertType.TASK_OVERDUE);
         UUID task = UUID.fromString(matchKey.substring(matchKey.indexOf(':') + 1));

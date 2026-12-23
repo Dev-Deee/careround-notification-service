@@ -290,6 +290,93 @@ class HandledEventTest {
         assertThat(a.getEscalationStoppedAt()).isNull();
     }
 
+    // --- patient discharged (Phase 10c) ---
+
+    private void discharge() {
+        h.handled.patientDischarged(h.patient, h.doctor, h.clock.instant());
+    }
+
+    @Test
+    void dischargeStopsEveryOverdueLadderOfThePatientAtLevel0AndLevel1() {
+        Alert level1 = h.raise("medication-overdue-1", null, true, h.ward);
+        h.tick(90);
+        Alert copy = h.copyOf(level1);
+        Alert level0 = h.raise("task-overdue-1", null, true, h.ward);
+
+        discharge();
+
+        assertThat(level1.getEscalationStopReason()).isEqualTo("PATIENT_DISCHARGED");
+        assertThat(level0.getEscalationStopReason()).isEqualTo("PATIENT_DISCHARGED");
+        assertThat(level1.getEscalationStoppedBy()).isEqualTo(h.doctor);
+        assertThat(resolvedIds()).containsExactlyInAnyOrder(level1.getPublicId(), copy.getPublicId(), level0.getPublicId());
+        nothingMoreHappens(); // no level-2 step later
+        assertThat(h.escalationRows).isEmpty();
+    }
+
+    @Test
+    void dischargeAfterLevel2ResolvesTheAutomaticEscalation() {
+        h.raise("task-overdue-1", null, true, h.ward);
+        h.tick(90);
+        h.tick(90);
+        assertThat(h.escalationRows).hasSize(1);
+
+        discharge();
+
+        Escalation e = h.escalationRows.get(0);
+        assertThat(e.getStatus()).isEqualTo(EscalationStatus.RESOLVED);
+        assertThat(e.getResolvedAutomatically()).isTrue();
+        assertThat(e.getResolutionNote()).isEqualTo("Patient discharged");
+        nothingMoreHappens();
+    }
+
+    @Test
+    void anotherPatientsAlertsAreLeftAlone() {
+        Alert other = h.raise("task-overdue-2", null, true, h.ward);
+        other.setPatientId(UUID.randomUUID());
+        discharge();
+        assertThat(other.getEscalationStoppedAt()).isNull();
+        assertThat(resolvedIds()).isEmpty();
+    }
+
+    @Test
+    void aRedeliveredDischargeChangesNothing() {
+        h.raise("task-overdue-1", null, true, h.ward);
+        discharge();
+        int messages = h.published.size();
+        discharge();
+        assertThat(h.published).hasSize(messages);
+        assertThat(h.handledRows).hasSize(1);
+    }
+
+    @Test
+    void anOverdueAlertRaisedAfterTheDischargeIsResolvedOnRaise() {
+        discharge();
+        h.tick(5); // the task went overdue before care-task consumed the discharge and cancelled it
+        Alert a = h.raise("task-overdue-1", null, true, h.ward);
+        h.handled.applyToRaised("task-overdue-1", h.task, h.patient);
+        assertThat(a.getEscalationStopReason()).isEqualTo("PATIENT_DISCHARGED");
+        assertThat(resolvedIds()).containsExactly(a.getPublicId());
+        nothingMoreHappens();
+    }
+
+    // An emergency declared while the discharge was being committed is still active: the discharge must not silence it.
+    @Test
+    void anEmergencyIsNeverSilencedByADischargeOrItsRedelivery() {
+        Alert emergency = h.wardAlert();
+        discharge();
+        h.tick(90);
+        discharge(); // redelivered while the ladder is running
+
+        assertThat(emergency.getEscalationStoppedAt()).isNull();
+        assertThat(emergency.getResolvedAt()).isNull();
+        assertThat(resolvedIds()).isEmpty();
+        h.tick(90);
+        assertThat(h.escalationRows).hasSize(1); // it reached the admins
+
+        h.handled.emergencyResolved("emergency-resolved-1", h.doctor, h.clock.instant());
+        assertThat(emergency.getEscalationStopReason()).isEqualTo("EMERGENCY_RESOLVED");
+    }
+
     // --- races ---
 
     private static void race(Runnable... actions) throws Exception {

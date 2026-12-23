@@ -8,6 +8,7 @@ import com.dayo.careround.notificationservice.escalation.HandledEventService;
 import com.dayo.careround.notificationservice.data.models.enums.NotificationChannel;
 import com.dayo.careround.notificationservice.dto.event.PatientEmergencyDeclaredEvent;
 import com.dayo.careround.notificationservice.dto.event.PatientEmergencyResolvedEvent;
+import com.dayo.careround.notificationservice.dto.event.PatientDischargedEvent;
 import com.dayo.careround.notificationservice.dto.event.PatientReviewCompletedEvent;
 import com.dayo.careround.notificationservice.grpc.NextOfKinClient;
 import com.dayo.careround.notificationservice.utils.IdempotencyKeys;
@@ -109,6 +110,16 @@ public class ClinicalEventConsumer {
         TaskCompletedEvent event = objectMapper.readValue(record.value(), TaskCompletedEvent.class);
         requirePatientId(event.patientId(), "TASK_COMPLETED", IdempotencyKeys.fromRecord(record));
         handledEventService.taskCompleted(event.taskPublicId(), event.completedBy(), event.occurredAt());
+    }
+
+    // Phase 10c: the patient has left. Stops their open overdue-task and overdue-medication ladders (ALERT_RESOLVED),
+    // also ones raised later; never an emergency. No next-of-kin message (later phase).
+    @KafkaListener(topics = "PATIENT_DISCHARGED", groupId = "notification-service-group")
+    public void handlePatientDischarged(ConsumerRecord<String, String> record) throws JsonProcessingException {
+        PatientDischargedEvent event = objectMapper.readValue(record.value(), PatientDischargedEvent.class);
+        String key = IdempotencyKeys.fromRecord(record);
+        requirePatientId(event.patientPublicId(), "PATIENT_DISCHARGED", key);
+        handledEventService.patientDischarged(event.patientPublicId(), event.dischargedBy(), event.dischargedAt());
     }
 
     private void notifyNextOfKin(UUID patientId, String idempotencyKey, String eventType, String messageBody) {

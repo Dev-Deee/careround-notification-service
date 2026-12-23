@@ -18,7 +18,7 @@ public class HandledEvent {
 
     @Id
     @Column(length = 100)
-    private String matchKey; // emergency-declared-{episodeId} | medication-administered:{task} | task-completed:{task}
+    private String matchKey; // emergency-declared-{episodeId} | medication-administered:{task} | task-completed:{task} | patient-discharged:{patient}
 
     @Column(nullable = false)
     private String reason; // StopReason name
