@@ -170,7 +170,7 @@ are never logged at WARN/ERROR.
 
 ## Failed events and the `-dlt` topics
 
-When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). An alert is only given up on when the event itself is unusable. Family messages and emergency events are first recorded for the admins (see *Admin: delivery log*). **Nothing consumes the `-dlt` topics.** A family message is resent through the admin endpoint; replaying its dead letter does nothing. Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
+When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). A failure that is not the database's (an unusable event, a programming error) still stops after the four retries. Family messages and emergency events are first recorded for the admins (see *Admin: delivery log*). **Nothing consumes the `-dlt` topics.** A family message is resent through the admin endpoint; replaying its dead letter does nothing. Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
 
 **1. See what is there (key | value):**
 
@@ -184,6 +184,7 @@ docker exec careround-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap
 docker exec careround-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic PATIENT_EMERGENCY_DECLARED-dlt --from-beginning --timeout-ms 5000 --formatter-property print.headers=true --formatter-property print.value=false | strings | grep -oE 'kafka_dlt-exception-cause-fqcn:[^,]+'
 ```
 
+- For a failed family message the exception is `FamilyMessageException`, with the real cause in its message. Resend it through the admin endpoint, which checks that the emergency is still going on.
 - A transient cause such as `io.grpc.StatusRuntimeException` (patient or auth service down) can be replayed once the dependency is back.
 - A poison message (`JsonParseException`, `IllegalArgumentException`) fails again until the producer data is fixed. Don't replay it.
 
