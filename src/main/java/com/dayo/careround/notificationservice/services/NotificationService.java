@@ -26,6 +26,17 @@ public class NotificationService {
 
     public void send(String idempotencyKey, NotificationChannel channel, String recipient,
                      String eventType, String body) {
+        send(idempotencyKey, channel, recipient, eventType, body, logDeliveryPayload);
+    }
+
+    // For a body holding a one-time code: never logged, whatever log-delivery-payload says.
+    public void sendSecret(String idempotencyKey, NotificationChannel channel, String recipient,
+                           String eventType, String body) {
+        send(idempotencyKey, channel, recipient, eventType, body, false);
+    }
+
+    private void send(String idempotencyKey, NotificationChannel channel, String recipient,
+                      String eventType, String body, boolean logBody) {
 
         if (sentNotificationRepository.existsByIdempotencyKey(idempotencyKey)) {
             log.info("Notification with key {} already sent — skipping duplicate", idempotencyKey);
@@ -43,7 +54,7 @@ public class NotificationService {
         try {
             transactionTemplate.executeWithoutResult(tx -> {
                 sentNotificationRepository.saveAndFlush(newRecord(idempotencyKey, channel, recipient, eventType, NotificationStatus.SENT));
-                dispatch(idempotencyKey, channel, recipient, body);
+                dispatch(idempotencyKey, channel, recipient, body, logBody);
             });
         } catch (DataIntegrityViolationException e) {
             if (!sentNotificationRepository.existsByIdempotencyKey(idempotencyKey)) {
@@ -73,11 +84,11 @@ public class NotificationService {
         }
     }
 
-    private void dispatch(String idempotencyKey, NotificationChannel channel, String recipient, String body) {
+    private void dispatch(String idempotencyKey, NotificationChannel channel, String recipient, String body, boolean logBody) {
         // Real send would happen here (SendGrid/Twilio API call).
         // Stopgap: console-log, same pattern used everywhere else in this project.
         // Recipients are always masked. The body (it can hold an activation link) only with log-delivery-payload.
-        if (logDeliveryPayload) {
+        if (logBody) {
             log.info("NOTIFICATION [{} -> {}] key={}: {}", channel, RecipientMasker.mask(recipient), idempotencyKey, body);
         } else {
             log.info("NOTIFICATION [{} -> {}] key={}", channel, RecipientMasker.mask(recipient), idempotencyKey);

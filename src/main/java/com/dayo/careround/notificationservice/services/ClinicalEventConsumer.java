@@ -1,5 +1,7 @@
 package com.dayo.careround.notificationservice.services;
 
+import com.dayo.careround.patientservice.grpc.NextOfKinVerificationResponse;
+import com.dayo.careround.notificationservice.dto.event.NokVerificationRequestedEvent;
 import com.dayo.careround.notificationservice.dto.event.MedicationAdministeredEvent;
 import com.dayo.careround.notificationservice.dto.event.MedicationOverdueEvent;
 import com.dayo.careround.notificationservice.dto.event.TaskCancelledEvent;
@@ -130,6 +132,24 @@ public class ClinicalEventConsumer {
         handledEventService.patientDischarged(event.patientPublicId(), event.dischargedBy(), event.dischargedAt());
     }
 
+    // 11a: the one-time code that proves a next of kin holds the phone number on record.
+    @KafkaListener(topics = "NOK_VERIFICATION_REQUESTED", groupId = "notification-service-group")
+    public void handleNokVerificationRequested(ConsumerRecord<String, String> record) throws JsonProcessingException {
+        NokVerificationRequestedEvent event = objectMapper.readValue(record.value(), NokVerificationRequestedEvent.class);
+        String key = IdempotencyKeys.fromRecord(record);
+        if (event.verificationId() == null) {
+            throw new IllegalArgumentException("NOK_VERIFICATION_REQUESTED event " + key + " has no verificationId");
+        }
+        NextOfKinVerificationResponse verification = nextOfKinClient.getVerification(event.verificationId());
+        if (!verification.getFound()) {
+            notificationService.recordFailure(key, NotificationChannel.SMS, "", "NOK_VERIFICATION_REQUESTED",
+                    "the code expired, was used or replaced, or the consent was withdrawn; staff can request a new one");
+            return;
+        }
+        notificationService.sendSecret(key, NotificationChannel.SMS, verification.getPhone(), "NOK_VERIFICATION_REQUESTED",
+                "Your CareRound code is " + verification.getCode() + ". Read it to the ward staff to receive updates. It expires in 10 minutes.");
+    }
+
     private void notifyNextOfKin(UUID patientId, String idempotencyKey, String eventType, String messageBody) {
         requirePatientId(patientId, eventType, idempotencyKey);
 
@@ -141,7 +161,11 @@ public class ClinicalEventConsumer {
         NextOfKinResponse kin = lookup.get();
 
         if (!kin.getFound()) {
-            log.warn("No next-of-kin found for patient {} — cannot send {} notification", patientId, eventType);
+            // Visible to admins: the family was not told, because nobody consented and verified a phone (or none is recorded).
+            notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType,
+                    "NONE_VERIFIED".equals(kin.getReason())
+                            ? "no next of kin has consented and verified a phone number"
+                            : "no next of kin recorded");
             return;
         }
 

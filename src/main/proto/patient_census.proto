@@ -9,6 +9,7 @@ service PatientCensusService {
   rpc GetAdmittedCount (WardCensusRequest) returns (WardCensusResponse);
   rpc PatientExists (PatientExistsRequest) returns (PatientExistsResponse);
   rpc GetPrimaryNextOfKin (NextOfKinRequest) returns (NextOfKinResponse);
+  rpc GetNextOfKinVerification (NextOfKinVerificationRequest) returns (NextOfKinVerificationResponse);
 }
 
 message NextOfKinRequest {
@@ -22,6 +23,18 @@ message NextOfKinResponse {
   string phone = 4;
   string email = 5;
   string language_preference = 6;
+  string reason = 7; // when found is false: NONE_RECORDED | NONE_VERIFIED (11a, additive)
+}
+
+message NextOfKinVerificationRequest {
+  string verification_id = 1;
+}
+
+// found is false once the code expired, was used or replaced, or the consent was withdrawn.
+message NextOfKinVerificationResponse {
+  bool found = 1;
+  string phone = 2;
+  string code = 3;
 }
 
 message WardCensusRequest {
@@ -38,5 +51,6 @@ message PatientExistsRequest {
 
 message PatientExistsResponse {
   bool exists = 1;
-  string ward_id = 2;
+  string ward_id = 2; // empty when the patient does not exist or is discharged
+  string status = 3;  // ADMITTED | DISCHARGED | TRANSFERRED; empty when the patient does not exist (Phase 10c, additive)
 }

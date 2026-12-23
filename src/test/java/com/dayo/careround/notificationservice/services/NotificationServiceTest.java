@@ -46,4 +46,18 @@ class NotificationServiceTest {
                 .contains("[SMS -> 0806***0001] key=k2").contains("[EMAIL -> a***@host.test] key=k3")
                 .doesNotContain("08061230001").doesNotContain("ada@host.test").doesNotContain("token=");
     }
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void aOneTimeCodeIsNeverLoggedEvenWhenPayloadLoggingIsOn(org.springframework.boot.test.system.CapturedOutput output) {
+        TransactionTemplate tx = mock(TransactionTemplate.class);
+        org.mockito.Mockito.doAnswer(inv -> { inv.<java.util.function.Consumer<org.springframework.transaction.TransactionStatus>>getArgument(0).accept(null); return null; })
+                .when(tx).executeWithoutResult(org.mockito.ArgumentMatchers.any());
+        NotificationService service = new NotificationService(mock(SentNotificationRepository.class), tx);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "logDeliveryPayload", true);
+
+        service.sendSecret("k4", NotificationChannel.SMS, "+2348061230001", "NOK_VERIFICATION_REQUESTED", "Your code is 482913");
+
+        org.assertj.core.api.Assertions.assertThat(output.getOut()).contains("key=k4").doesNotContain("482913").doesNotContain("+2348061230001");
+    }
 }

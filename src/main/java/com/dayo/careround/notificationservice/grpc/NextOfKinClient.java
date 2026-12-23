@@ -2,6 +2,8 @@ package com.dayo.careround.notificationservice.grpc;
 
 import com.dayo.careround.patientservice.grpc.NextOfKinRequest;
 import com.dayo.careround.patientservice.grpc.NextOfKinResponse;
+import com.dayo.careround.patientservice.grpc.NextOfKinVerificationRequest;
+import com.dayo.careround.patientservice.grpc.NextOfKinVerificationResponse;
 import com.dayo.careround.patientservice.grpc.PatientCensusServiceGrpc;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -22,6 +24,13 @@ public class NextOfKinClient {
     // Calls run on Kafka listener threads; without a deadline a hung peer blocks the listener indefinitely.
     @Value("${app.grpc.deadline-ms:5000}")
     private long deadlineMs;
+
+    // found is false once the code expired, was used or replaced, or the consent was withdrawn. A failure to reach
+    // patient-service propagates, so the record is retried while the code is still valid.
+    public NextOfKinVerificationResponse getVerification(UUID verificationId) {
+        return patientStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS).getNextOfKinVerification(
+                NextOfKinVerificationRequest.newBuilder().setVerificationId(verificationId.toString()).build());
+    }
 
     // Empty when patient-service does not know the patient (NOT_FOUND). INVALID_ARGUMENT becomes an
     // IllegalArgumentException so the error handler dead-letters it without retrying; other statuses
