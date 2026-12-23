@@ -126,7 +126,9 @@ once, makes one copy and one `Escalation`, and stops for both.
   thread, so raising an alert never waits on Redis. Polled every `app.escalation.poll-ms` (2000); `ZREM` is the claim
   and the row lock plus a re-check of `nextEscalationAt` make each step happen once. A failed step is retried after 30 s.
 - **Reconciliation** at startup and every `app.escalation.reconcile-ms` (300000) rebuilds the ZSET from Postgres and
-  runs overdue steps directly (works with Redis down). Both jobs have their own two-thread scheduler.
+  runs overdue steps directly (works with Redis down). While Redis is unreachable the
+  poll finds due steps in Postgres instead, at most every `app.escalation.fallback-poll-ms` (10000), and re-queues every
+  open ladder when Redis is back. Both jobs have their own two-thread scheduler.
 - **Backfill guard.** Alerts older than `app.escalation.backfill-max-age-minutes` (60) are not escalated; the count is
   logged at INFO. It applies only to alerts that never escalated: a ladder already at level 1 is always finished, however
   long the service was down.
