@@ -23,6 +23,7 @@ public class EscalationWorker {
     private final EscalationLadder ladder;
     private final EscalationProperties properties;
     private final Clock clock;
+    private volatile Instant lastFallbackAt; // set while the queue is unreachable
 
     @Scheduled(fixedDelayString = "${app.escalation.poll-ms:2000}", scheduler = EscalationSchedulerConfig.SCHEDULER)
     public void poll() {
@@ -30,15 +31,21 @@ public class EscalationWorker {
         try {
             due = queue.due(clock.instant(), properties.getBatchSize());
         } catch (RuntimeException e) {
-            log.warn("Escalation queue unavailable, will retry: {}", e.getMessage());
+            log.warn("Escalation queue unavailable, using the database: {}", e.getMessage());
+            advanceFromDatabase();
             return;
+        }
+        if (lastFallbackAt != null) { // the queue is back: put every open ladder on it, also those raised meanwhile
+            lastFallbackAt = null;
+            reconcile();
         }
         for (UUID id : due) {
             boolean claimed;
             try {
                 claimed = queue.claim(id);
             } catch (RuntimeException e) {
-                log.warn("Escalation queue unavailable while claiming {}, will retry: {}", id, e.getMessage());
+                log.warn("Escalation queue unavailable while claiming {}, using the database: {}", id, e.getMessage());
+                advanceFromDatabase();
                 return;
             }
             if (claimed) advanceOrRequeue(id);
@@ -79,6 +86,22 @@ public class EscalationWorker {
                     old, properties.getBackfillMaxAgeMinutes());
         }
         log.info("Escalation reconciliation: {} open, {} queued, advanced {}", open.size(), queued, results);
+    }
+
+    // Only while Redis is unreachable, and at most every fallback-poll-ms. A step taken here is not repeated when Redis
+    // returns: every step re-checks the alert under its row lock.
+    private void advanceFromDatabase() {
+        Instant now = clock.instant();
+        if (lastFallbackAt != null && now.isBefore(lastFallbackAt.plusMillis(properties.getFallbackPollMs()))) return;
+        lastFallbackAt = now;
+        for (Alert alert : ladder.openLadders(now)) {
+            if (ladder.dueAt(alert).isAfter(now)) continue;
+            try {
+                ladder.advance(alert.getPublicId());
+            } catch (RuntimeException e) {
+                log.warn("Could not escalate alert {} without the queue, will retry: {}", alert.getPublicId(), e.getMessage());
+            }
+        }
     }
 
     private void advanceOrRequeue(UUID id) {

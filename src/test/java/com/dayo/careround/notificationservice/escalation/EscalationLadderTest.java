@@ -334,6 +334,44 @@ class EscalationLadderTest {
     }
 
     @Test
+    void withRedisDownBothLevelsGoOutOnTimeAndOnceAndNothingRepeatsWhenItReturns() {
+        h.queue.down = true;
+        Alert a = h.wardAlert();
+        for (int i = 0; i < 60; i++) h.tick(2); // polls only, no reconciliation: 120 s
+        assertThat(a.levelOrZero()).isEqualTo(1);
+        for (int i = 0; i < 40; i++) h.tick(2); // 200 s: level 2 was due at 180 s plus at most one 10 s poll per step
+        assertThat(a.levelOrZero()).isEqualTo(2);
+        int announced = h.published.size();
+
+        h.queue.down = false;
+        for (int i = 0; i < 100; i++) h.tick(2);
+
+        assertThat(h.published).hasSize(announced);
+        assertThat(h.escalationRows).hasSize(1);
+        assertThat(h.alertRows.values().stream().filter(x -> x.getEscalatedFrom() != null)).hasSize(1);
+    }
+
+    @Test
+    void theDatabaseIsAskedAtMostEveryTenSecondsAndOnlyWhileRedisIsDown() {
+        h.tick(2);
+        h.tick(2);
+        verify(h.alerts, never()).findOpenLadders(any());
+        h.queue.down = true;
+        for (int i = 0; i < 10; i++) h.tick(2); // 20 s
+        verify(h.alerts, times(2)).findOpenLadders(any());
+    }
+
+    @Test
+    void anAlertRaisedWhileRedisWasDownIsQueuedAsSoonAsItReturns() {
+        h.queue.down = true;
+        Alert a = h.wardAlert();
+        h.tick(2);
+        h.queue.down = false;
+        h.tick(2);
+        assertThat(h.queue.members).containsKey(a.getPublicId());
+    }
+
+    @Test
     void redisLosingItsDataMidLadderIsRepaired() {
         Alert a = h.wardAlert();
         h.tick(90);

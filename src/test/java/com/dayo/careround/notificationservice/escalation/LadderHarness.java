@@ -78,7 +78,7 @@ class LadderHarness {
     final MemoryQueue queue = new MemoryQueue();
     final EscalationProperties properties = new EscalationProperties();
     final TransactionTemplate tx = new TransactionTemplate(txManager);
-    final AlertRepository alerts = mock(AlertRepository.class, withSettings().stubOnly());
+    final AlertRepository alerts = mock(AlertRepository.class);
     final EscalationRepository escalations = mock(EscalationRepository.class, withSettings().stubOnly());
     final ChargeNurseClient charge = mock(ChargeNurseClient.class);
     final AlertPublisher publisher = mock(AlertPublisher.class, withSettings().stubOnly());
