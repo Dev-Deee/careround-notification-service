@@ -2,9 +2,9 @@ package com.dayo.careround.notificationservice.config;
 
 import com.dayo.careround.notificationservice.services.FamilyMessageException;
 import com.dayo.careround.notificationservice.services.GivenUpEvents;
-import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.transaction.TransactionException;
+import com.dayo.careround.notificationservice.services.DatabaseOutage;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import java.util.Set;
 import org.springframework.kafka.listener.BackOffHandler;
 import org.springframework.kafka.listener.ConsumerRecordRecoverer;
@@ -18,6 +18,7 @@ import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.ExponentialBackOff;
 
+@Slf4j
 @Configuration
 public class KafkaErrorHandlingConfig {
 
@@ -39,8 +40,14 @@ public class KafkaErrorHandlingConfig {
         DeadLetterPublishingRecoverer deadLetters = new DeadLetterPublishingRecoverer(kafkaTemplate);
         // Recorded first. If that fails (database away), the error handler delivers the event again from the start, retries included.
         ConsumerRecordRecoverer recoverer = (record, e) -> {
-            givenUp.record(record, e);
-            deadLetters.accept(record, e);
+            boolean saved = givenUp.record(record, e);
+            try {
+                deadLetters.accept(record, e);
+            } catch (RuntimeException refused) {
+                if (!saved) throw refused;
+                // The admins have it. Starting over would hold up the emergencies behind it.
+                log.error("{} {} is recorded for the admins but could not be written to the dead letters: {}", record.topic(), record.key(), refused.toString());
+            }
         };
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff, waiting);
         handler.addNotRetryableExceptions(JsonProcessingException.class, IllegalArgumentException.class);
@@ -48,17 +55,22 @@ public class KafkaErrorHandlingConfig {
         // waits too, or the alert would be raised for an emergency that is already over.
         handler.setBackOffFunction((record, e) -> EMERGENCY_TOPICS.contains(record.topic()) && databaseFails(e)
                 ? new FixedBackOff(2000L, FixedBackOff.UNLIMITED_ATTEMPTS) : null); // null: the back-off above
+        handler.setRetryListeners(KafkaErrorHandlingConfig::reportWaitingEmergency);
         return handler;
     }
 
-    // Away, full, read-only... Not included: data this record cannot have (it would block the emergencies behind it), and the
-    // family's message.
+    // Not included: the family's message, which is recorded for the admins and must not wait like the ward's alert.
     static boolean databaseFails(Throwable e) {
-        boolean database = false;
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof DataIntegrityViolationException || t instanceof FamilyMessageException) return false;
-            database |= t instanceof DataAccessException || t instanceof TransactionException;
+            if (t instanceof FamilyMessageException) return false;
         }
-        return database;
+        return DatabaseOutage.causes(e);
+    }
+
+    // Waiting is right, waiting silently is not: ERROR at the third attempt and every 15th.
+    private static void reportWaitingEmergency(ConsumerRecord<?, ?> record, Exception e, int attempt) {
+        if (EMERGENCY_TOPICS.contains(record.topic()) && databaseFails(e) && (attempt == 3 || attempt % 15 == 0)) {
+            log.error("{} {} still waits for the database (attempt {}): the ward has NOT been told yet", record.topic(), record.key(), attempt);
+        }
     }
 }

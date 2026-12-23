@@ -73,7 +73,7 @@ class GivenUpEventsTest {
         when(failed.existsBySourceEventId("k")).thenReturn(true);
         giveUp("PATIENT_EMERGENCY_DECLARED", null, event(), new IllegalStateException());
         verify(failed, never()).saveAndFlush(any());
-        verify(publisher, never()).publish(any());
+        verify(publisher).publish(any()); // the first attempt may have stopped before this
     }
 
     @Test
@@ -91,5 +91,15 @@ class GivenUpEventsTest {
     void otherEventsAreOnlyDeadLettered() {
         giveUp("TASK_OVERDUE", "notification-service-group", event(), new IllegalStateException());
         verifyNoInteractions(notifications, failed, publisher);
+    }
+
+    @Test
+    void aRowTheDatabaseRefusesIsStillShownOnTheAdminsScreensAndAnErrorDoesNotEscape(CapturedOutput output) {
+        when(failed.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("row"));
+        giveUp("PATIENT_EMERGENCY_DECLARED", null, event(), new IllegalStateException());
+        verify(publisher).publish(any());
+        doThrow(new NoClassDefFoundError()).when(notifications).recordFailure(any(), any(), any(), any(), any(), any());
+        giveUp("PATIENT_REVIEW_COMPLETED", null, event(), new IllegalStateException());
+        assertThat(output).contains("NoClassDefFoundError");
     }
 }

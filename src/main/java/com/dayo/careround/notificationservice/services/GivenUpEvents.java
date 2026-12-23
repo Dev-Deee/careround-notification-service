@@ -13,7 +13,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.listener.ListenerExecutionFailedException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
@@ -42,9 +41,10 @@ public class GivenUpEvents {
     private final AlertPublisher alertPublisher;
     private final ObjectMapper objectMapper;
 
-    public void record(ConsumerRecord<?, ?> record, Exception failure) {
+    // True when the admins can see it. Throws only while the database is away.
+    public boolean record(ConsumerRecord<?, ?> record, Exception failure) {
         boolean family = FAMILY_TOPICS.contains(record.topic()) || DECLARED.equals(record.topic()) && FAMILY_GROUP.equals(group(failure));
-        if (!family && !ALERT_TOPICS.contains(record.topic())) return;
+        if (!family && !ALERT_TOPICS.contains(record.topic())) return false;
 
         String key = key(record);
         String cause = cause(failure);
@@ -54,9 +54,12 @@ public class GivenUpEvents {
         try {
             if (family) notificationService.recordFailure(key, NotificationChannel.SMS, "", record.topic(), cause, patientId);
             else alertLost(record.topic(), key, cause, patientId, id(event, "wardId"));
-        } catch (DataIntegrityViolationException e) {
-            // Not an outage: trying again would block the events behind this one without end. The dead letters still get it.
+            return true;
+        } catch (Throwable e) { // an Error too: it would stop the listener for good
+            if (DatabaseOutage.causes(e)) throw e;
+            // Trying again would block the events behind this one without end. The dead letters still get it.
             log.error("{} {} was given up on ({}) and could NOT be saved for the admins: {}", record.topic(), key, cause, e.getClass().getSimpleName());
+            return false;
         }
     }
 
@@ -64,7 +67,18 @@ public class GivenUpEvents {
         String event = topic + " " + key;
         log.error("EMERGENCY {} given up on: {}. Patient {}, ward {}. {}", event, cause, patientId, wardId,
                 DECLARED.equals(topic) ? "The ward may NOT have been alerted" : "The alert may still be escalating");
-        if (failedAlerts.existsBySourceEventId(key)) return; // recorded by an attempt whose dead letter could not be published
+        try {
+            save(topic, key, cause, patientId, wardId);
+        } catch (RuntimeException e) {
+            if (DatabaseOutage.causes(e)) throw e; // it all starts over: announced then
+            announce(topic, key, patientId, wardId); // now the only thing the admins get
+            throw e;
+        }
+        announce(topic, key, patientId, wardId);
+    }
+
+    private void save(String topic, String key, String cause, UUID patientId, UUID wardId) {
+        if (failedAlerts.existsBySourceEventId(key)) return; // by an attempt that was interrupted
         FailedAlert failed = new FailedAlert();
         failed.setSourceEventId(key);
         failed.setEventType(topic);
@@ -72,7 +86,10 @@ public class GivenUpEvents {
         failed.setWardId(wardId);
         failed.setCause(cause);
         failedAlerts.saveAndFlush(failed);
-        // At once on the admins' screens too. alertId is null: there is no alert to acknowledge.
+    }
+
+    // At once on the admins' screens too. alertId is null: there is no alert to acknowledge.
+    private void announce(String topic, String key, UUID patientId, UUID wardId) {
         if (DECLARED.equals(topic)) {
             alertPublisher.publish(new AlertMessage(AlertMessage.SCHEMA_VERSION, AlertMessage.ALERT_ESCALATED, null, key, DECLARED,
                     wardId, patientId, Instant.now(), null, null, "CRITICAL", false, null, 2));
