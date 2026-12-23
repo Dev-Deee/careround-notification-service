@@ -17,6 +17,7 @@ public class EscalationProperties {
     private long level2Seconds = 90;
     private long backfillMaxAgeMinutes = 60;
     private long retryBackoffMs = 30000;
+    private long fallbackPollMs = 10000;
     private int batchSize = 100;
     private int enqueueBacklog = 1000;
     private String queueKey = "careround:alert-escalations";

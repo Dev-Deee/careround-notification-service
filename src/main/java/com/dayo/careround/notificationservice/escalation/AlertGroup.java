@@ -72,6 +72,11 @@ public class AlertGroup {
         return originals().stream().filter(a -> a.levelOrZero() == level).findFirst().orElseThrow();
     }
 
+    // The alert the admins were told about (level 2), or null if the event never reached them.
+    public UUID escalatedAlertId() {
+        return level() == 2 ? lead().getPublicId() : null;
+    }
+
     // An original that stopped the ladder, if any (acknowledged alone = acknowledged before ladders recorded their stop).
     public Optional<Alert> stopped() {
         return originals().stream().filter(a -> a.getEscalationStoppedAt() != null || a.getAcknowledgedAt() != null).findFirst();

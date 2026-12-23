@@ -6,6 +6,7 @@ public enum StopReason {
     EMERGENCY_RESOLVED("Emergency resolved"),
     MEDICATION_ADMINISTERED("Medication administered"),
     TASK_COMPLETED("Task completed"),
+    TASK_CANCELLED("Task cancelled"),
     PATIENT_DISCHARGED("Patient discharged");
 
     private final String note;

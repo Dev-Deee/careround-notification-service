@@ -95,19 +95,21 @@ public class AlertQueryService {
 
         // Postgres keeps microseconds: truncate so this response, the pushed message and every repeat agree.
         Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        markAcknowledged(alert, caller, at);
+        // Only the first acknowledgement of an event that had reached the admins closes it for them, under the id they know.
+        UUID closes = group.stopped().isEmpty() ? group.escalatedAlertId() : null;
+        markAcknowledged(alert, caller, at, closes);
         // An original and its level-1 copy are the same alert to two people: acknowledging one acknowledges the other.
         // Siblings (another recipient's alert for the same event) are not marked; only the ladder stops for them.
         List<Alert> counterparts = alert.getEscalatedFrom() != null
                 ? group.find(alert.getEscalatedFrom()).stream().toList() : group.copiesOf(alert);
-        counterparts.stream().filter(a -> a.getAcknowledgedAt() == null).forEach(a -> markAcknowledged(a, caller, at));
+        counterparts.stream().filter(a -> a.getAcknowledgedAt() == null).forEach(a -> markAcknowledged(a, caller, at, closes));
         if (AlertMapper.requiresAckOf(alert)) {
             escalationLadder.onAcknowledged(group, caller.userId(), caller.role());
         }
         return AlertMapper.toResponse(alert);
     }
 
-    private void markAcknowledged(Alert alert, CareRoundPrincipal caller, Instant at) {
+    private void markAcknowledged(Alert alert, CareRoundPrincipal caller, Instant at, UUID closes) {
         alert.setAcknowledgedBy(caller.userId());
         alert.setAcknowledgedAt(at);
         alert.setEscalationState(EscalationState.ACKNOWLEDGE);
@@ -117,7 +119,8 @@ public class AlertQueryService {
             log.info("AUDIT admin {} acknowledged alert {} addressed to {}", caller.userId(), alert.getPublicId(), alert.getTargetUserId());
         }
         alertRepository.save(alert);
-        alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_ACKNOWLEDGED, alert, at));
+        alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_ACKNOWLEDGED, alert, at)
+                .closing(alert.getEscalatedFrom() == null ? closes : null)); // not on the copy's message as well
     }
 
     // ADMIN: any ward. DOCTOR/NURSE: only the ward in their token. Everyone else: denied.

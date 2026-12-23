@@ -113,12 +113,14 @@ public class EscalationLadder {
         List<Alert> unresolved = group.all().stream()
                 .filter(a -> AlertMapper.requiresAckOf(a) && a.getResolvedAt() == null).toList();
         if (unresolved.isEmpty()) return;
+        UUID escalated = group.escalatedAlertId();
         stop(group, reason, actorId, "handled");
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         for (Alert a : unresolved) {
             a.setResolvedAt(now);
             alertRepository.save(a);
-            alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_RESOLVED, a, occurredAt != null ? occurredAt : now));
+            alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_RESOLVED, a, occurredAt != null ? occurredAt : now)
+                    .closing(a.getPublicId().equals(escalated) ? escalated : null));
         }
         log.info("AUDIT event {} handled ({}) by {}: {} alert(s) resolved", group.sourceEvent(), reason, actorId, unresolved.size());
     }

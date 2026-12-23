@@ -244,6 +244,38 @@ class HandledEventTest {
         assertThat(doctorAlert.getEscalationStoppedAt()).isNull(); // MEDICATION_ADMINISTERED does that
     }
 
+    // --- task cancelled ---
+
+    @Test
+    void cancellingATaskStopsAndResolvesItsAlertsAtEveryLevel() {
+        for (int level = 0; level <= 2; level++) {
+            LadderHarness l = new LadderHarness();
+            Alert a = l.raise(level == 1 ? "medication-overdue-1" : "task-overdue-1", null, true, l.ward);
+            for (int i = 0; i < level; i++) l.tick(90);
+            assertThat(a.levelOrZero()).isEqualTo(level);
+
+            l.handled.taskCancelled(l.task, l.doctor, l.clock.instant());
+
+            assertThat(a.getEscalationStopReason()).isEqualTo("TASK_CANCELLED");
+            assertThat(l.published("ALERT_RESOLVED")).hasSize(l.alertRows.size());
+            assertThat(l.escalationRows).allMatch(e -> e.getStatus() == EscalationStatus.RESOLVED);
+            int announced = l.published.size();
+            l.handled.taskCancelled(l.task, l.doctor, l.clock.instant()); // redelivery
+            l.tick(90);
+            l.tick(90);
+            assertThat(l.published).hasSize(announced);
+        }
+    }
+
+    @Test
+    void aCancellationConsumedBeforeTheAlertResolvesItWhenItIsRaised() {
+        h.handled.taskCancelled(h.task, h.doctor, h.clock.instant());
+        Alert a = h.raise("task-overdue-1", null, true, h.ward);
+        h.handled.applyToRaised("task-overdue-1", h.task, h.patient);
+        assertThat(a.getEscalationStopReason()).isEqualTo("TASK_CANCELLED");
+        assertThat(a.getResolvedAt()).isNotNull();
+    }
+
     // --- the handled event is consumed before the alert exists ---
 
     @Test

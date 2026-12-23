@@ -54,16 +54,16 @@ class LadderHarness {
 
     static class MemoryQueue implements EscalationQueue {
         final Map<UUID, Instant> members = new ConcurrentHashMap<>();
-        volatile boolean down;
+        volatile boolean down, claimDown, scheduleDown;
         private void check() { if (down) throw new IllegalStateException("redis down"); }
-        public void schedule(UUID id, Instant at) { check(); members.put(id, at); }
+        public void schedule(UUID id, Instant at) { check(); if (scheduleDown) throw new IllegalStateException("redis down"); members.put(id, at); }
         public void remove(UUID id) { check(); members.remove(id); }
         public List<UUID> due(Instant now, int limit) {
             check();
             return members.entrySet().stream().filter(e -> !e.getValue().isAfter(now))
                     .sorted(Comparator.comparing(Map.Entry::getValue)).limit(limit).map(Map.Entry::getKey).toList();
         }
-        public boolean claim(UUID id) { check(); return members.remove(id) != null; }
+        public boolean claim(UUID id) { check(); if (claimDown) throw new IllegalStateException("redis down"); return members.remove(id) != null; }
     }
 
     private final ReentrantLock rowLock = new ReentrantLock();
@@ -78,7 +78,7 @@ class LadderHarness {
     final MemoryQueue queue = new MemoryQueue();
     final EscalationProperties properties = new EscalationProperties();
     final TransactionTemplate tx = new TransactionTemplate(txManager);
-    final AlertRepository alerts = mock(AlertRepository.class, withSettings().stubOnly());
+    final AlertRepository alerts = mock(AlertRepository.class);
     final EscalationRepository escalations = mock(EscalationRepository.class, withSettings().stubOnly());
     final ChargeNurseClient charge = mock(ChargeNurseClient.class);
     final AlertPublisher publisher = mock(AlertPublisher.class, withSettings().stubOnly());
@@ -92,7 +92,7 @@ class LadderHarness {
     final EscalationLadder ladder = new EscalationLadder(alerts, groups, escalations, charge, publisher, timer, tx, properties, clock);
     final HandledEventService handled = new HandledEventService(handledEvents, alerts, groups, ladder, tx, clock);
     final AlertQueryService query = new AlertQueryService(alerts, publisher, groups, ladder);
-    final EscalationWorker worker = new EscalationWorker(queue, ladder, properties, clock);
+    final EscalationWorker worker = new EscalationWorker(queue, ladder, timer, properties, clock);
 
     final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID(), task = UUID.randomUUID(),
             patient = UUID.randomUUID();

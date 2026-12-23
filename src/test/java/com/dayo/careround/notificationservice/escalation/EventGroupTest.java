@@ -32,6 +32,48 @@ class EventGroupTest {
         assertThat(AlertGroup.memberKeys(event)).contains(id);
     }
 
+    // --- what the admins are told once an event had reached them ---
+
+    @Test
+    void theAdminsAreToldOnceAndUnderTheIdTheyKnowWhoeverAcknowledges() {
+        for (String by : new String[]{":doctor", ":charge"}) {
+            LadderHarness l = new LadderHarness();
+            Alert doctor = l.raise("medication-overdue-1:doctor", l.doctor, true, l.ward);
+            Alert charge = l.raise("medication-overdue-1:charge", l.chargeNurse, true, l.ward);
+            l.tick(90); // the charge nurse is a recipient already: straight to the admins
+            AlertMessage escalated = l.published(AlertMessage.ALERT_ESCALATED).get(0);
+
+            l.acknowledge(by.equals(":doctor") ? doctor : charge, by.equals(":doctor") ? l.doctor : l.chargeNurse);
+            assertThat(l.published(AlertMessage.ALERT_ACKNOWLEDGED)).extracting(AlertMessage::escalatedAlertId)
+                    .containsExactly(escalated.alertId());
+            l.acknowledge(by.equals(":doctor") ? charge : doctor, by.equals(":doctor") ? l.chargeNurse : l.doctor);
+            assertThat(l.published(AlertMessage.ALERT_ACKNOWLEDGED)).extracting(AlertMessage::escalatedAlertId)
+                    .containsExactly(escalated.alertId(), null);
+
+            l.handled.taskCancelled(l.task, l.doctor, l.clock.instant());
+            assertThat(l.published(AlertMessage.ALERT_RESOLVED)).hasSize(2).extracting(AlertMessage::escalatedAlertId)
+                    .containsExactlyInAnyOrder(escalated.alertId(), null);
+        }
+    }
+
+    @Test
+    void acknowledgingTheCopyOfALevelTwoAlertClosesItOnceForTheAdmins() {
+        Alert a = h.wardAlert();
+        h.tick(90);
+        h.tick(90);
+        h.acknowledge(h.copyOf(a), h.chargeNurse);
+        assertThat(h.published(AlertMessage.ALERT_ACKNOWLEDGED)).extracting(AlertMessage::escalatedAlertId)
+                .containsExactlyInAnyOrder(a.getPublicId(), null);
+    }
+
+    @Test
+    void anEventThatNeverReachedTheAdminsTellsThemNothing() {
+        Alert a = h.wardAlert();
+        h.tick(90);
+        h.acknowledge(a, h.nurse);
+        assertThat(h.published(AlertMessage.ALERT_ACKNOWLEDGED)).hasSize(2).extracting(AlertMessage::escalatedAlertId).containsOnlyNulls();
+    }
+
     // --- acknowledge both ways ---
 
     @Test

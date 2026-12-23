@@ -12,20 +12,21 @@ Kafka consumer that turns CareRound events into notifications. HTTP 8087 (actuat
 | `TASK_OVERDUE` | One HIGH **ward** alert (must be acknowledged). No SMS/email. |
 | `MEDICATION_ADMINISTERED` | One **targeted** INFO alert to the prescriber (`requiresAck=false`), and stops the escalation of the task's overdue alerts. No SMS/email. |
 | `TASK_COMPLETED` | (care-task: a task that had gone OVERDUE completed) Stops the escalation of its `TASK_OVERDUE` alert. No alert, no SMS/email. |
+| `TASK_CANCELLED` | (care-task: a task that had gone OVERDUE cancelled or retracted) Stops the escalation of every alert about the task and resolves them. No alert, no SMS/email. |
 
 Every notification is recorded in `sent_notifications`, keyed by the Kafka record key (the producer's outbox idempotency key). A redelivered or replayed event is therefore skipped ("already sent") rather than sent twice. Notifications that could not be sent are recorded with status `FAILED`.
 
 ## Alerts and Redis
 
-On `PATIENT_EMERGENCY_DECLARED` the next-of-kin SMS goes first, then an `Alert` is saved with `sourceEventId` = the
+On `PATIENT_EMERGENCY_DECLARED` an `Alert` is saved with `sourceEventId` = the
 Kafka record key, and `ALERT_RAISED` is published to the Redis channel `app.alerts.redis-channel` (default
 `careround.alerts`) after the transaction commits. realtime-service pushes it to `/topic/wards/{wardId}`.
 
 - `wardId` comes from the event; if it is null, patient-service `PatientExists` (`ward_id`) is asked. If it is still
   unknown the alert has `wardUnresolved=true`, `wardId` null, and realtime routes it to `/topic/admin/alerts`.
 - A redelivered or replayed event finds its `sourceEventId` and creates/publishes nothing.
-- The alert is raised even if the SMS step fails (e.g. patient-service down); the SMS failure is then rethrown so the
-  record is still retried / dead-lettered as before.
+- The next-of-kin SMS is sent by a second listener in its own group (`notification-service-family-group`), so a slow or
+  failing SMS delays no alert. Only that listener's failures are retried and dead-lettered as described below.
 - Redis is fire-and-forget (500 ms timeouts). A failed publish is logged at ERROR and never fails the listener; the Alert
   row stays and clients recover it from the replay endpoint.
 
@@ -65,7 +66,8 @@ Message (`schemaVersion: 1`, additive only, ids only):
   "type": "PATIENT_EMERGENCY_DECLARED", "wardId": "<ward publicId or null>", "patientId": "<patient publicId>",
   "occurredAt": "<ISO-8601>", "acknowledgedBy": "<userId or null>",
   "targetUserId": "<userId or null>", "severity": "CRITICAL | HIGH | INFO", "requiresAck": true,
-  "taskPublicId": "<care task publicId or null>", "escalationLevel": 0 }
+  "taskPublicId": "<care task publicId or null>", "escalationLevel": 0,
+  "escalatedAlertId": "<alertId of the ALERT_ESCALATED this closes for the admins, or null>" }
 ```
 
 A resolved emergency publishes the ward-wide `ALERT_RESOLVED` as before (`alertId` null, `eventId`
@@ -79,7 +81,7 @@ A resolved emergency publishes the ward-wide `ALERT_RESOLVED` as before (`alertI
 
 JWT as in the other services. Responses carry ids and state only (`publicId, type, wardId, patientId, createdAt,
 acknowledgedBy, acknowledgedAt, escalationState, targetUserId, severity, requiresAck, taskPublicId,
-acknowledgedAsAdmin, escalationLevel`).
+acknowledgedAsAdmin, escalationLevel, resolvedAt`).
 
 | Endpoint | Who | |
 |---|---|---|
@@ -113,7 +115,8 @@ once, makes one copy and one `Escalation`, and stops for both.
   alert (originals and copy) with its `alertId`, to that alert's own channel. Handled is not acknowledged: the alerts stay
   unacknowledged and can still be acknowledged.
 - The first stop is recorded: `escalationStoppedAt`, `escalationStoppedBy`, `escalationStopReason` (`ACKNOWLEDGED`,
-  `EMERGENCY_RESOLVED`, `MEDICATION_ADMINISTERED`, `TASK_COMPLETED`, `PATIENT_DISCHARGED`).
+  `EMERGENCY_RESOLVED`, `MEDICATION_ADMINISTERED`, `TASK_COMPLETED`, `TASK_CANCELLED`,
+  `PATIENT_DISCHARGED`).
 - **Order of arrival.** The overdue and handled events are on different topics, so a handled event can be consumed
   first. It is recorded in `handled_events` before alerts are looked up, and raising an alert checks that table after
   its commit, so the alert is resolved either way. One row per handled emergency, administered medication and late
@@ -124,7 +127,9 @@ once, makes one copy and one `Escalation`, and stops for both.
   thread, so raising an alert never waits on Redis. Polled every `app.escalation.poll-ms` (2000); `ZREM` is the claim
   and the row lock plus a re-check of `nextEscalationAt` make each step happen once. A failed step is retried after 30 s.
 - **Reconciliation** at startup and every `app.escalation.reconcile-ms` (300000) rebuilds the ZSET from Postgres and
-  runs overdue steps directly (works with Redis down). Both jobs have their own two-thread scheduler.
+  runs overdue steps directly (works with Redis down). While Redis is unreachable the
+  poll finds due steps in Postgres instead, at most every `app.escalation.fallback-poll-ms` (10000), and re-queues every
+  open ladder when Redis is back. Both jobs have their own two-thread scheduler.
 - **Backfill guard.** Alerts older than `app.escalation.backfill-max-age-minutes` (60) are not escalated; the count is
   logged at INFO. It applies only to alerts that never escalated: a ladder already at level 1 is always finished, however
   long the service was down.
@@ -164,7 +169,7 @@ are never logged at WARN/ERROR.
 
 ## Failed events and the `-dlt` topics
 
-When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
+When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). An alert is only given up on when the event itself is unusable. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
 
 **1. See what is there (key | value):**
 

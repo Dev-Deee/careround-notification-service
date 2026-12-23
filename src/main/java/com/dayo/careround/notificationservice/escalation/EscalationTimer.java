@@ -9,6 +9,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -16,13 +17,14 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 // Queue updates from the write paths: after commit, off the caller's thread (raising or acknowledging an alert never
-// waits on Redis), one thread so updates keep their order, fail open (WARN; reconciliation repairs the queue).
+// waits on Redis), one thread so updates keep their order, fail open (WARN; the worker repairs the queue at its next poll).
 @Slf4j
 @Component
 public class EscalationTimer {
 
     private final EscalationQueue queue;
     private final Executor executor;
+    private final AtomicBoolean missedUpdate = new AtomicBoolean();
 
     // The executor is deliberately not a bean: an Executor bean would make Spring Boot's own auto-configuration back off.
     @Autowired
@@ -46,6 +48,11 @@ public class EscalationTimer {
 
     public void removeAfterCommit(UUID alertPublicId) {
         afterCommit(() -> queue.remove(alertPublicId), "dequeue", alertPublicId);
+    }
+
+    // Whether an update has failed since the last call: the queue may then lack an alert, although Redis answers again.
+    boolean takeMissedUpdate() {
+        return missedUpdate.getAndSet(false);
     }
 
     @PreDestroy
@@ -80,7 +87,8 @@ public class EscalationTimer {
         }
     }
 
-    private static void warn(String what, UUID id, RuntimeException e) {
+    private void warn(String what, UUID id, RuntimeException e) {
+        missedUpdate.set(true);
         log.warn("Could not {} alert {} on the escalation queue (reconciliation will fix it): {}", what, id, e.getMessage());
     }
 }

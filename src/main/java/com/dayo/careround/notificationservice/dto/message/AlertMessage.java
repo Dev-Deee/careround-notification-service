@@ -18,6 +18,9 @@ import java.util.UUID;
  * @param taskPublicId  the care task the alert is about, if any
  * @param escalationLevel 0 original delivery, 1 charge-nurse copy, 2 admins. ALERT_ESCALATED always goes to the admin
  *                      topic; for a manual TASK/ROUND escalation alertId and patientId are null
+ * @param escalatedAlertId on the one ALERT_ACKNOWLEDGED and the one ALERT_RESOLVED that close an event which had reached the
+ *                      admins: the alertId their ALERT_ESCALATED carried. realtime then sends the message to the admin
+ *                      topic as well. null on everything else
  */
 public record AlertMessage(
         int schemaVersion,
@@ -33,8 +36,21 @@ public record AlertMessage(
         String severity,
         Boolean requiresAck,
         UUID taskPublicId,
-        Integer escalationLevel
+        Integer escalationLevel,
+        UUID escalatedAlertId
 ) {
+    public AlertMessage(int schemaVersion, String kind, UUID alertId, String eventId, String type, UUID wardId, UUID patientId,
+                        Instant occurredAt, UUID acknowledgedBy, UUID targetUserId, String severity, Boolean requiresAck,
+                        UUID taskPublicId, Integer escalationLevel) {
+        this(schemaVersion, kind, alertId, eventId, type, wardId, patientId, occurredAt, acknowledgedBy, targetUserId, severity,
+                requiresAck, taskPublicId, escalationLevel, null);
+    }
+
+    public AlertMessage closing(UUID escalatedAlertId) {
+        return new AlertMessage(schemaVersion, kind, alertId, eventId, type, wardId, patientId, occurredAt, acknowledgedBy,
+                targetUserId, severity, requiresAck, taskPublicId, escalationLevel, escalatedAlertId);
+    }
+
     public static final int SCHEMA_VERSION = 1;
     public static final String ALERT_RAISED = "ALERT_RAISED";
     public static final String ALERT_RESOLVED = "ALERT_RESOLVED";

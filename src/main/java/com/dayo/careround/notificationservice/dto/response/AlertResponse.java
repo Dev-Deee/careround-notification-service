@@ -22,5 +22,6 @@ public record AlertResponse(
         boolean requiresAck,
         UUID taskPublicId,
         Boolean acknowledgedAsAdmin,
-        int escalationLevel // 0 original, 1 charge nurse, 2 admins
+        int escalationLevel, // 0 original, 1 charge nurse, 2 admins
+        Instant resolvedAt // when what it was about was dealt with; null while open, and for alerts only acknowledged
 ) {}
