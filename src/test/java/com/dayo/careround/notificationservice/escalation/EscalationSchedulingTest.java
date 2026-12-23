@@ -29,7 +29,7 @@ class EscalationSchedulingTest {
 
     @Configuration
     @EnableScheduling
-    @Import({EscalationSchedulerConfig.class, EscalationProperties.class, EscalationWorker.class})
+    @Import({EscalationSchedulerConfig.class, EscalationProperties.class, EscalationTimer.class, EscalationWorker.class})
     static class Config {
         @Bean Clock clock() { return Clock.systemUTC(); }
         @Bean EscalationQueue queue() {

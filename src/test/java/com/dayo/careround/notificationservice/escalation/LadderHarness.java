@@ -54,9 +54,9 @@ class LadderHarness {
 
     static class MemoryQueue implements EscalationQueue {
         final Map<UUID, Instant> members = new ConcurrentHashMap<>();
-        volatile boolean down, claimDown;
+        volatile boolean down, claimDown, scheduleDown;
         private void check() { if (down) throw new IllegalStateException("redis down"); }
-        public void schedule(UUID id, Instant at) { check(); members.put(id, at); }
+        public void schedule(UUID id, Instant at) { check(); if (scheduleDown) throw new IllegalStateException("redis down"); members.put(id, at); }
         public void remove(UUID id) { check(); members.remove(id); }
         public List<UUID> due(Instant now, int limit) {
             check();
@@ -92,7 +92,7 @@ class LadderHarness {
     final EscalationLadder ladder = new EscalationLadder(alerts, groups, escalations, charge, publisher, timer, tx, properties, clock);
     final HandledEventService handled = new HandledEventService(handledEvents, alerts, groups, ladder, tx, clock);
     final AlertQueryService query = new AlertQueryService(alerts, publisher, groups, ladder);
-    final EscalationWorker worker = new EscalationWorker(queue, ladder, properties, clock);
+    final EscalationWorker worker = new EscalationWorker(queue, ladder, timer, properties, clock);
 
     final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID(), task = UUID.randomUUID(),
             patient = UUID.randomUUID();

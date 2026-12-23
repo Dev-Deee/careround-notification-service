@@ -21,6 +21,7 @@ public class EscalationWorker {
 
     private final EscalationQueue queue;
     private final EscalationLadder ladder;
+    private final EscalationTimer timer;
     private final EscalationProperties properties;
     private final Clock clock;
     // Only the poll uses these. Both database scans keep their own interval, also when Redis comes and goes.
@@ -38,10 +39,10 @@ public class EscalationWorker {
             advanceFromDatabase();
             return;
         }
+        if (timer.takeMissedUpdate()) queueLost = true; // Redis was away between two polls
         if (queueLost && isDue(lastRequeueAt)) { // it is back: put every open ladder on it, also those raised meanwhile
             lastRequeueAt = clock.instant();
-            reconcile();
-            queueLost = false; // only now: if Postgres failed, a later poll tries again
+            queueLost = !reconcile(); // if Postgres or Redis fails here, a later poll tries again
         }
         for (UUID id : due) {
             boolean claimed;
@@ -58,7 +59,7 @@ public class EscalationWorker {
 
     // First run right at startup, then every reconcile-ms. Overdue steps run straight from Postgres (works with Redis down).
     @Scheduled(initialDelay = 0, fixedDelayString = "${app.escalation.reconcile-ms:300000}", scheduler = EscalationSchedulerConfig.SCHEDULER)
-    public void reconcile() {
+    public boolean reconcile() { // true when every open ladder is on the queue
         Instant now = clock.instant();
         List<Alert> open = ladder.openLadders(now);
         // Counted before the loop: advancing a ladder to level 2 closes it, which would hide alerts the guard left out.
@@ -90,6 +91,7 @@ public class EscalationWorker {
                     old, properties.getBackfillMaxAgeMinutes());
         }
         log.info("Escalation reconciliation: {} open, {} queued, advanced {}", open.size(), queued, results);
+        return !queueDown;
     }
 
     private boolean isDue(Instant last) {
@@ -122,7 +124,8 @@ public class EscalationWorker {
             try {
                 queue.schedule(id, retryAt);
             } catch (RuntimeException again) {
-                log.warn("Could not re-queue alert {} ({}); reconciliation will pick it up", id, again.getMessage());
+                log.warn("Could not re-queue alert {} ({}); the next poll repairs the queue", id, again.getMessage());
+                queueLost = true;
             }
         }
     }

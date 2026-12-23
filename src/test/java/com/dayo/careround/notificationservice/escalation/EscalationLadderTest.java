@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -264,7 +265,7 @@ class EscalationLadderTest {
 
     @Test
     void twoWorkersTakeEachStepOnce() throws Exception {
-        EscalationWorker other = new EscalationWorker(h.queue, h.ladder, h.properties, h.clock);
+        EscalationWorker other = new EscalationWorker(h.queue, h.ladder, h.timer, h.properties, h.clock);
         for (int i = 0; i < 50; i++) h.raise("emergency-declared-" + i, null, true, h.ward);
         h.clock.plusSeconds(90);
         race(h.worker::poll, other::poll);
@@ -382,6 +383,40 @@ class EscalationLadderTest {
         h.queue.members.put(UUID.randomUUID(), LadderHarness.T0); // always something due
         for (int i = 0; i < 10; i++) h.tick(2); // 20 s: two scans of each kind
         verify(h.alerts, atMost(4)).findOpenLadders(any());
+    }
+
+    @Test
+    void anAlertRaisedWhileRedisWasAwayBetweenTwoPollsIsQueuedByTheNextPoll() {
+        h.tick(2);
+        h.queue.down = true;
+        Alert a = h.wardAlert();
+        h.queue.down = false; // no poll ever saw Redis down
+        h.tick(2);
+        assertThat(h.queue.members).containsKey(a.getPublicId());
+    }
+
+    @Test
+    void theRequeueIsTriedAgainWhenPostgresOrRedisFailsDuringIt() {
+        h.queue.down = true;
+        Alert a = h.wardAlert();
+        h.tick(2);
+        h.queue.down = false;
+        doThrow(new IllegalStateException("postgres down")).doAnswer(i -> List.of(a)).when(h.alerts).findOpenLadders(any());
+        assertThatThrownBy(() -> h.tick(2)).hasMessage("postgres down");
+        assertThat(h.queue.members).isEmpty();
+        h.tick(10);
+        assertThat(h.queue.members).containsKey(a.getPublicId());
+
+        h.queue.members.clear();
+        h.queue.down = true;
+        h.tick(12);
+        h.queue.down = false;
+        h.queue.scheduleDown = true; // Redis answers the poll and is gone again for the requeue
+        h.tick(12);
+        assertThat(h.queue.members).isEmpty();
+        h.queue.scheduleDown = false;
+        h.tick(12);
+        assertThat(h.queue.members).containsKey(a.getPublicId());
     }
 
     @Test
