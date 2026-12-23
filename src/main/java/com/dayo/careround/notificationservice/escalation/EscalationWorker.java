@@ -59,20 +59,21 @@ public class EscalationWorker {
 
     // First run right at startup, then every reconcile-ms. Overdue steps run straight from Postgres (works with Redis down).
     @Scheduled(initialDelay = 0, fixedDelayString = "${app.escalation.reconcile-ms:300000}", scheduler = EscalationSchedulerConfig.SCHEDULER)
-    public boolean reconcile() { // true when every open ladder is on the queue
+    public boolean reconcile() { // true when every open ladder was queued or advanced
         Instant now = clock.instant();
         List<Alert> open = ladder.openLadders(now);
         // Counted before the loop: advancing a ladder to level 2 closes it, which would hide alerts the guard left out.
         long total = ladder.countOpenLadders();
         Map<EscalationLadder.Result, Integer> results = new EnumMap<>(EscalationLadder.Result.class);
         int queued = 0;
-        boolean queueDown = false;
+        boolean queueDown = false, stepFailed = false;
         for (Alert alert : open) {
             UUID id = alert.getPublicId();
             if (!ladder.dueAt(alert).isAfter(now)) {
                 try {
                     results.merge(ladder.advance(id), 1, Integer::sum);
                 } catch (RuntimeException e) {
+                    stepFailed = true;
                     log.warn("Reconciliation could not escalate alert {}: {}", id, e.getMessage());
                 }
             } else if (!queueDown) {
@@ -91,7 +92,7 @@ public class EscalationWorker {
                     old, properties.getBackfillMaxAgeMinutes());
         }
         log.info("Escalation reconciliation: {} open, {} queued, advanced {}", open.size(), queued, results);
-        return !queueDown;
+        return !queueDown && !stepFailed;
     }
 
     private boolean isDue(Instant last) {

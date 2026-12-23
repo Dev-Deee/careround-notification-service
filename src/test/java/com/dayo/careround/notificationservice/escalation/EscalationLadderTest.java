@@ -420,6 +420,30 @@ class EscalationLadderTest {
     }
 
     @Test
+    void aStepThatFailsDuringTheRequeueIsTriedAgainSoonNotAtTheNextReconciliation() {
+        h.queue.down = true;
+        Alert a = h.wardAlert();
+        h.tick(2);
+        h.queue.down = false;
+        when(h.charge.activeChargeNurse(h.ward)).thenThrow(new IllegalStateException("boom")).thenReturn(Optional.of(h.chargeNurse));
+        h.tick(90); // due by now: the requeue tries the step itself, and it fails
+        assertThat(a.levelOrZero()).isZero();
+        h.tick(12);
+        assertThat(a.levelOrZero()).isEqualTo(1);
+    }
+
+    @Test
+    void aStepThatCanNeitherRunNorBeQueuedAgainIsRepairedByTheNextPoll() {
+        Alert a = h.wardAlert();
+        when(h.charge.activeChargeNurse(h.ward)).thenThrow(new IllegalStateException("boom")).thenReturn(Optional.of(h.chargeNurse));
+        h.queue.scheduleDown = true;
+        h.tick(90); // claimed, failed, and could not be put back
+        h.queue.scheduleDown = false;
+        h.tick(2);
+        assertThat(a.levelOrZero()).isEqualTo(1);
+    }
+
+    @Test
     void redisLosingItsDataMidLadderIsRepaired() {
         Alert a = h.wardAlert();
         h.tick(90);
