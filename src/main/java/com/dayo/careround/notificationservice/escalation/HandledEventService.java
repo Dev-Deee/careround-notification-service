@@ -57,6 +57,11 @@ public class HandledEventService {
         handleTask(taskPublicId, StopReason.TASK_COMPLETED, completedBy, at);
     }
 
+    // Every alert about the task: an order that has been cancelled is no longer owed, medication or not.
+    public void taskCancelled(UUID taskPublicId, UUID cancelledBy, Instant at) {
+        handleTask(taskPublicId, StopReason.TASK_CANCELLED, cancelledBy, at);
+    }
+
     // PATIENT_DISCHARGED: the patient's overdue-task and overdue-medication alerts, whenever they were raised, because the
     // discharge cancels the tasks themselves. Never an emergency: one declared while the discharge was being committed is
     // still active, and only resolving it ends its alert.
@@ -82,7 +87,7 @@ public class HandledEventService {
             handledEventRepository.findById(sourceEvent).ifPresent(this::apply);
             return;
         }
-        for (StopReason reason : List.of(StopReason.MEDICATION_ADMINISTERED, StopReason.TASK_COMPLETED)) {
+        for (StopReason reason : List.of(StopReason.MEDICATION_ADMINISTERED, StopReason.TASK_COMPLETED, StopReason.TASK_CANCELLED)) {
             handledEventRepository.findById(taskKey(reason, taskPublicId)).ifPresent(this::apply);
         }
     }
@@ -134,6 +139,10 @@ public class HandledEventService {
     }
 
     private static String taskKey(StopReason reason, UUID task) {
-        return (reason == StopReason.TASK_COMPLETED ? "task-completed:" : "medication-administered:") + task;
+        return switch (reason) {
+            case TASK_COMPLETED -> "task-completed:";
+            case TASK_CANCELLED -> "task-cancelled:";
+            default -> "medication-administered:";
+        } + task;
     }
 }

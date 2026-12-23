@@ -12,6 +12,7 @@ Kafka consumer that turns CareRound events into notifications. HTTP 8087 (actuat
 | `TASK_OVERDUE` | One HIGH **ward** alert (must be acknowledged). No SMS/email. |
 | `MEDICATION_ADMINISTERED` | One **targeted** INFO alert to the prescriber (`requiresAck=false`), and stops the escalation of the task's overdue alerts. No SMS/email. |
 | `TASK_COMPLETED` | (care-task: a task that had gone OVERDUE completed) Stops the escalation of its `TASK_OVERDUE` alert. No alert, no SMS/email. |
+| `TASK_CANCELLED` | (care-task: a task that had gone OVERDUE cancelled or retracted) Stops the escalation of every alert about the task and resolves them. No alert, no SMS/email. |
 
 Every notification is recorded in `sent_notifications`, keyed by the Kafka record key (the producer's outbox idempotency key). A redelivered or replayed event is therefore skipped ("already sent") rather than sent twice. Notifications that could not be sent are recorded with status `FAILED`.
 
@@ -79,7 +80,7 @@ A resolved emergency publishes the ward-wide `ALERT_RESOLVED` as before (`alertI
 
 JWT as in the other services. Responses carry ids and state only (`publicId, type, wardId, patientId, createdAt,
 acknowledgedBy, acknowledgedAt, escalationState, targetUserId, severity, requiresAck, taskPublicId,
-acknowledgedAsAdmin, escalationLevel`).
+acknowledgedAsAdmin, escalationLevel, resolvedAt`).
 
 | Endpoint | Who | |
 |---|---|---|
@@ -113,7 +114,8 @@ once, makes one copy and one `Escalation`, and stops for both.
   alert (originals and copy) with its `alertId`, to that alert's own channel. Handled is not acknowledged: the alerts stay
   unacknowledged and can still be acknowledged.
 - The first stop is recorded: `escalationStoppedAt`, `escalationStoppedBy`, `escalationStopReason` (`ACKNOWLEDGED`,
-  `EMERGENCY_RESOLVED`, `MEDICATION_ADMINISTERED`, `TASK_COMPLETED`, `PATIENT_DISCHARGED`).
+  `EMERGENCY_RESOLVED`, `MEDICATION_ADMINISTERED`, `TASK_COMPLETED`, `TASK_CANCELLED`,
+  `PATIENT_DISCHARGED`).
 - **Order of arrival.** The overdue and handled events are on different topics, so a handled event can be consumed
   first. It is recorded in `handled_events` before alerts are looked up, and raising an alert checks that table after
   its commit, so the alert is resolved either way. One row per handled emergency, administered medication and late

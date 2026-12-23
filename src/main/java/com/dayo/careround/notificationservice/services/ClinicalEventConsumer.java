@@ -2,6 +2,7 @@ package com.dayo.careround.notificationservice.services;
 
 import com.dayo.careround.notificationservice.dto.event.MedicationAdministeredEvent;
 import com.dayo.careround.notificationservice.dto.event.MedicationOverdueEvent;
+import com.dayo.careround.notificationservice.dto.event.TaskCancelledEvent;
 import com.dayo.careround.notificationservice.dto.event.TaskCompletedEvent;
 import com.dayo.careround.notificationservice.dto.event.TaskOverdueEvent;
 import com.dayo.careround.notificationservice.escalation.HandledEventService;
@@ -110,6 +111,13 @@ public class ClinicalEventConsumer {
         TaskCompletedEvent event = objectMapper.readValue(record.value(), TaskCompletedEvent.class);
         requirePatientId(event.patientId(), "TASK_COMPLETED", IdempotencyKeys.fromRecord(record));
         handledEventService.taskCompleted(event.taskPublicId(), event.completedBy(), event.occurredAt());
+    }
+
+    @KafkaListener(topics = "TASK_CANCELLED", groupId = "notification-service-group")
+    public void handleTaskCancelled(ConsumerRecord<String, String> record) throws JsonProcessingException {
+        TaskCancelledEvent event = objectMapper.readValue(record.value(), TaskCancelledEvent.class);
+        requirePatientId(event.patientId(), "TASK_CANCELLED", IdempotencyKeys.fromRecord(record));
+        handledEventService.taskCancelled(event.taskPublicId(), event.cancelledBy(), event.occurredAt());
     }
 
     // Phase 10c: the patient has left. Stops their open overdue-task and overdue-medication ladders (ALERT_RESOLVED),
