@@ -23,7 +23,7 @@ class ClinicalEventConsumerTest {
     private final AlertService alerts = mock(AlertService.class);
     private final HandledEventService handled = mock(HandledEventService.class);
     private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(mock(NextOfKinClient.class),
-            mock(NotificationService.class), alerts, handled, new JacksonConfig().objectMapper());
+            mock(NotificationService.class), alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper());
     private final UUID patient = UUID.randomUUID(), task = UUID.randomUUID(), actor = UUID.randomUUID();
     private static final String AT = "2026-01-01T10:00:00Z";
 

@@ -24,6 +24,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -37,14 +38,14 @@ public class ClinicalEventConsumer {
     private final NextOfKinClient nextOfKinClient;
     private final NotificationService notificationService;
     private final AlertService alertService;
+    private final FamilyMessages familyMessages;
     private final HandledEventService handledEventService;
     private final ObjectMapper objectMapper;
 
     @KafkaListener(topics = "PATIENT_REVIEW_COMPLETED", groupId = "notification-service-group")
     public void handleReviewCompleted(ConsumerRecord<String, String> record) throws JsonProcessingException {
         PatientReviewCompletedEvent event = objectMapper.readValue(record.value(), PatientReviewCompletedEvent.class);
-        notifyNextOfKin(event.patientId(), IdempotencyKeys.fromRecord(record), "PATIENT_REVIEW_COMPLETED",
-                "There is an update regarding your family member. Please contact the ward.");
+        notifyNextOfKin(event.patientId(), IdempotencyKeys.fromRecord(record), "PATIENT_REVIEW_COMPLETED");
     }
 
     // SMS first, so a slow ward lookup or Redis never delays it. The alert is raised even when the SMS step
@@ -58,8 +59,7 @@ public class ClinicalEventConsumer {
 
         RuntimeException smsFailure = null;
         try {
-            notifyNextOfKin(event.patientId(), key, "PATIENT_EMERGENCY_DECLARED",
-                    "Please contact the ward immediately regarding your family member.");
+            notifyNextOfKin(event.patientId(), key, "PATIENT_EMERGENCY_DECLARED");
         } catch (RuntimeException e) {
             smsFailure = e;
         }
@@ -143,14 +143,14 @@ public class ClinicalEventConsumer {
         NextOfKinVerificationResponse verification = nextOfKinClient.getVerification(event.verificationId());
         if (!verification.getFound()) {
             notificationService.recordFailure(key, NotificationChannel.SMS, "", "NOK_VERIFICATION_REQUESTED",
-                    "the code expired, was used or replaced, or the consent was withdrawn; staff can request a new one");
+                    "the code expired, was used or replaced, or the contact revoked; staff can request a new one");
             return;
         }
         notificationService.sendSecret(key, NotificationChannel.SMS, verification.getPhone(), "NOK_VERIFICATION_REQUESTED",
-                "Your CareRound code is " + verification.getCode() + ". Read it to the ward staff to receive updates. It expires in 10 minutes.");
+                familyMessages.text("NOK_VERIFICATION_REQUESTED", verification.getLanguagePreference(), Map.of("code", verification.getCode())));
     }
 
-    private void notifyNextOfKin(UUID patientId, String idempotencyKey, String eventType, String messageBody) {
+    private void notifyNextOfKin(UUID patientId, String idempotencyKey, String eventType) {
         requirePatientId(patientId, eventType, idempotencyKey);
 
         Optional<NextOfKinResponse> lookup = nextOfKinClient.getPrimaryNextOfKin(patientId);
@@ -161,10 +161,11 @@ public class ClinicalEventConsumer {
         NextOfKinResponse kin = lookup.get();
 
         if (!kin.getFound()) {
-            // Visible to admins: the family was not told, because nobody consented and verified a phone (or none is recorded).
+            log.info("Family of patient {} not told ({}): {}", patientId, eventType, "NONE_VERIFIED".equals(kin.getReason()) ? "not verified" : "no contact");
+            // Visible to admins too.
             notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType,
                     "NONE_VERIFIED".equals(kin.getReason())
-                            ? "no next of kin has consented and verified a phone number"
+                            ? "not verified: no next of kin has verified their phone and agreed to messages"
                             : "no next of kin recorded");
             return;
         }
@@ -178,7 +179,7 @@ public class ClinicalEventConsumer {
                 channel,
                 recipient,
                 eventType,
-                messageBody
+                familyMessages.text(eventType, kin.getLanguagePreference())
         );
     }
 

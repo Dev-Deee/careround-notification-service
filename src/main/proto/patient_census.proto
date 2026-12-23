@@ -30,11 +30,12 @@ message NextOfKinVerificationRequest {
   string verification_id = 1;
 }
 
-// found is false once the code expired, was used or replaced, or the consent was withdrawn.
+// found is false once the code expired, was used or replaced, or the contact revoked.
 message NextOfKinVerificationResponse {
   bool found = 1;
   string phone = 2;
   string code = 3;
+  string language_preference = 4;
 }
 
 message WardCensusRequest {

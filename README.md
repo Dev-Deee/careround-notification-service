@@ -5,7 +5,7 @@ Kafka consumer that turns CareRound events into notifications. HTTP 8087 (actuat
 | Topic | Sends |
 |---|---|
 | `user.registered` / `user.verification_resent` | Activation email. The link is fetched from auth-service over gRPC; tokens never travel through Kafka. |
-| `PATIENT_EMERGENCY_DECLARED` / `PATIENT_REVIEW_COMPLETED` | SMS to the patient's first next-of-kin who consented **and** verified their phone, with no clinical detail. If there is none, a FAILED notification records why. |
+| `PATIENT_EMERGENCY_DECLARED` / `PATIENT_REVIEW_COMPLETED` | SMS to the patient's first next-of-kin who verified their phone and has not revoked, in their language (`notification_templates`, else English), with no clinical detail. If there is none, a FAILED notification records why. |
 | `NOK_VERIFICATION_REQUESTED` | (patient-service) SMS with a one-time code. The event holds ids only; the code is fetched over gRPC and never logged, whatever `log-delivery-payload` says. |
 | `PATIENT_EMERGENCY_DECLARED` | Also saves an `Alert` and publishes `ALERT_RAISED` to Redis for realtime-service (below). |
 | `PATIENT_EMERGENCY_RESOLVED` | No SMS: publishes `ALERT_RESOLVED` to Redis and stops the emergency alert's escalation. |
