@@ -30,6 +30,7 @@ public class HandledEventService {
     private static final String DECLARED = "emergency-declared-";
     private static final String RESOLVED = "emergency-resolved-";
     private static final String DISCHARGED = "patient-discharged:";
+    private static final List<AlertType> OVERDUE = List.of(AlertType.TASK_OVERDUE, AlertType.MEDICATION_OVERDUE);
 
     private final HandledEventRepository handledEventRepository;
     private final AlertRepository alertRepository;
@@ -56,8 +57,9 @@ public class HandledEventService {
         handleTask(taskPublicId, StopReason.TASK_COMPLETED, completedBy, at);
     }
 
-    // PATIENT_DISCHARGED: every unresolved alert of the patient that must be acknowledged, whatever it is about, for an
-    // event up to the discharge. A later event stays open, also when the discharge is redelivered.
+    // PATIENT_DISCHARGED: the patient's overdue-task and overdue-medication alerts, whenever they were raised, because the
+    // discharge cancels the tasks themselves. Never an emergency: one declared while the discharge was being committed is
+    // still active, and only resolving it ends its alert.
     public void patientDischarged(UUID patientPublicId, UUID dischargedBy, Instant dischargedAt) {
         if (patientPublicId == null) {
             throw new IllegalArgumentException("PATIENT_DISCHARGED without a patientPublicId");
@@ -65,16 +67,11 @@ public class HandledEventService {
         handle(DISCHARGED + patientPublicId, StopReason.PATIENT_DISCHARGED, dischargedBy, dischargedAt);
     }
 
-    /**
-     * After an alert has been raised: as {@link #applyToRaised(String, UUID)}, and also resolves it if the patient was
-     * discharged first. Only for an event that happened at or before the discharge: an emergency declared afterwards
-     * is a new event and is not silenced. An event with no time is treated as before the discharge.
-     */
-    public void applyToRaised(String sourceEvent, UUID taskPublicId, UUID patientPublicId, Instant occurredAt) {
+    /** After an overdue alert has been raised: as {@link #applyToRaised(String, UUID)}, and also if the patient was discharged first. */
+    public void applyToRaised(String sourceEvent, UUID taskPublicId, UUID patientPublicId) {
         applyToRaised(sourceEvent, taskPublicId);
         if (patientPublicId == null) return;
         handledEventRepository.findById(DISCHARGED + patientPublicId)
-                .filter(d -> occurredAt == null || !occurredAt.isAfter(d.getHandledAt()))
                 .ifPresent(d -> transactionTemplate.executeWithoutResult(tx -> ladder.onHandled(alertGroups.lock(sourceEvent),
                         StopReason.PATIENT_DISCHARGED, d.getHandledBy(), d.getHandledAt())));
     }
@@ -116,18 +113,17 @@ public class HandledEventService {
 
     private void apply(HandledEvent event) {
         StopReason reason = StopReason.valueOf(event.getReason());
-        for (String sourceEvent : sourceEventsOf(event, reason)) {
+        for (String sourceEvent : sourceEventsOf(event.getMatchKey(), reason)) {
             transactionTemplate.executeWithoutResult(tx ->
                     ladder.onHandled(alertGroups.lock(sourceEvent), reason, event.getHandledBy(), event.getHandledAt()));
         }
     }
 
-    private Iterable<String> sourceEventsOf(HandledEvent event, StopReason reason) {
-        String matchKey = event.getMatchKey();
+    private Iterable<String> sourceEventsOf(String matchKey, StopReason reason) {
         if (reason == StopReason.EMERGENCY_RESOLVED) return List.of(matchKey);
         if (reason == StopReason.PATIENT_DISCHARGED) {
             UUID patient = UUID.fromString(matchKey.substring(DISCHARGED.length()));
-            return alertRepository.findUnresolvedSourceEventIdsByPatient(patient, event.getHandledAt()).stream()
+            return alertRepository.findUnresolvedSourceEventIdsByPatient(patient, OVERDUE).stream()
                     .map(AlertGroup::sourceEventOf).collect(Collectors.toCollection(java.util.TreeSet::new));
         }
         List<AlertType> types = reason == StopReason.TASK_COMPLETED ? List.of(AlertType.TASK_OVERDUE)

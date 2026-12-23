@@ -68,13 +68,6 @@ class AlertServiceTest {
     }
 
     @Test
-    void theAlertStoresWhenItsEventHappened() {
-        Instant at = Instant.parse("2026-12-20T08:00:00Z");
-        service.raiseTaskOverdue(new TaskOverdueEvent(task, patient, ward, "Observations", "HIGH", at, at), "task-overdue-1");
-        assertThat(saved()).singleElement().extracting(Alert::getOccurredAt).isEqualTo(at);
-    }
-
-    @Test
     void medicationOverdueTargetsPrescriberAndChargeNurse() {
         when(charge.activeChargeNurse(ward)).thenReturn(Optional.of(chargeNurse));
         service.raiseMedicationOverdue(overdue(ward), "medication-overdue-1");
@@ -174,10 +167,10 @@ class AlertServiceTest {
         var declared = new com.dayo.careround.notificationservice.dto.event.PatientEmergencyDeclaredEvent(patient, ward, doctor, Instant.now(), Instant.now());
         service.raiseEmergencyAlert(declared, "emergency-declared-1");
         service.raiseEmergencyAlert(declared, "emergency-declared-1");
-        verify(handled, times(2)).applyToRaised(eq("emergency-declared-1"), isNull(), eq(patient), any());
+        verify(handled, times(2)).applyToRaised(eq("emergency-declared-1"), isNull());
         service.raiseMedicationOverdue(overdue(ward), "medication-overdue-8");
-        verify(handled).applyToRaised(eq("medication-overdue-8"), eq(task), eq(patient), any());
+        verify(handled).applyToRaised(eq("medication-overdue-8"), eq(task), eq(patient));
         service.raiseTaskOverdue(new TaskOverdueEvent(task, patient, ward, "Obs", "HIGH", Instant.now(), Instant.now()), "task-overdue-8");
-        verify(handled).applyToRaised(eq("task-overdue-8"), eq(task), eq(patient), any());
+        verify(handled).applyToRaised(eq("task-overdue-8"), eq(task), eq(patient));
     }
 }

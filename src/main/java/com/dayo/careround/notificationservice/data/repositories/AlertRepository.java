@@ -28,13 +28,12 @@ public interface AlertRepository extends JpaRepository<Alert, UUID> {
     @Query("select a.sourceEventId from Alert a where a.taskPublicId = :task and a.type in :types")
     List<String> findSourceEventIdsByTask(@Param("task") UUID task, @Param("types") Collection<AlertType> types);
 
-    // The patient's unresolved alerts for events up to :until (PATIENT_DISCHARGED stops them). Not later ones: a delayed or
-    // redelivered discharge must not silence something that happened after it.
+    // The patient's unresolved alerts of these types (PATIENT_DISCHARGED stops the overdue ones, never an emergency).
     @Query("""
             select a.sourceEventId from Alert a where a.patientId = :patient and a.resolvedAt is null
             and (a.requiresAck is null or a.requiresAck = true)
-            and coalesce(a.occurredAt, a.createdAt) <= :until""")
-    List<String> findUnresolvedSourceEventIdsByPatient(@Param("patient") UUID patient, @Param("until") Instant until);
+            and a.type in :types""")
+    List<String> findUnresolvedSourceEventIdsByPatient(@Param("patient") UUID patient, @Param("types") Collection<AlertType> types);
 
     // Row locks, always in the same order. Serialises acknowledgements, ladder steps and handled events of one event.
     @Lock(LockModeType.PESSIMISTIC_WRITE)

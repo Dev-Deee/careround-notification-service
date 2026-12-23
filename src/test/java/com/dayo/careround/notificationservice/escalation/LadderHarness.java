@@ -108,7 +108,7 @@ class LadderHarness {
         // The same conditions as the JPQL.
         when(alerts.findUnresolvedSourceEventIdsByPatient(any(), any())).thenAnswer(i -> alertRows.values().stream()
                 .filter(a -> i.getArgument(0).equals(a.getPatientId()) && a.getResolvedAt() == null && !Boolean.FALSE.equals(a.getRequiresAck())
-                        && !(a.getOccurredAt() != null ? a.getOccurredAt() : a.getCreatedAt()).isAfter(i.getArgument(1)))
+                        && i.<java.util.Collection<AlertType>>getArgument(1).contains(a.getType()))
                 .map(Alert::getSourceEventId).toList());
         when(handledEvents.existsById(any())).thenAnswer(i -> handledRows.containsKey(i.<String>getArgument(0)));
         when(handledEvents.findById(any())).thenAnswer(i -> Optional.ofNullable(handledRows.get(i.<String>getArgument(0))));

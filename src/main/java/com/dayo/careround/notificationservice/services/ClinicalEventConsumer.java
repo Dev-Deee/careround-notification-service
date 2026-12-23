@@ -112,8 +112,8 @@ public class ClinicalEventConsumer {
         handledEventService.taskCompleted(event.taskPublicId(), event.completedBy(), event.occurredAt());
     }
 
-    // Phase 10c: the patient has left. Stops every open ladder of theirs and resolves it (ALERT_RESOLVED); an alert
-    // raised later for an event from before the discharge is resolved on raise. No next-of-kin message (later phase).
+    // Phase 10c: the patient has left. Stops their open overdue-task and overdue-medication ladders (ALERT_RESOLVED),
+    // also ones raised later; never an emergency. No next-of-kin message (later phase).
     @KafkaListener(topics = "PATIENT_DISCHARGED", groupId = "notification-service-group")
     public void handlePatientDischarged(ConsumerRecord<String, String> record) throws JsonProcessingException {
         PatientDischargedEvent event = objectMapper.readValue(record.value(), PatientDischargedEvent.class);
