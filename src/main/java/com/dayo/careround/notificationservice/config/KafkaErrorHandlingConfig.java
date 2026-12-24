@@ -40,13 +40,17 @@ public class KafkaErrorHandlingConfig {
         DeadLetterPublishingRecoverer deadLetters = new DeadLetterPublishingRecoverer(kafkaTemplate);
         // Recorded first. If that fails (database away), the error handler delivers the event again from the start, retries included.
         ConsumerRecordRecoverer recoverer = (record, e) -> {
-            boolean saved = givenUp.record(record, e);
             try {
-                deadLetters.accept(record, e);
-            } catch (RuntimeException refused) {
-                if (!saved) throw refused;
-                // The admins have it. Starting over would hold up the emergencies behind it.
-                log.error("{} {} is recorded for the admins but could not be written to the dead letters: {}", record.topic(), record.key(), refused.toString());
+                boolean saved = givenUp.record(record, e);
+                try {
+                    deadLetters.accept(record, e);
+                } catch (RuntimeException refused) {
+                    if (!saved) throw refused;
+                    // The admins have it. Starting over would hold up the emergencies behind it.
+                    log.error("{} {} is recorded for the admins but could not be written to the dead letters: {}", record.topic(), record.key(), refused.toString());
+                }
+            } catch (Error error) { // out of here it would stop the listener until the service is restarted
+                throw new IllegalStateException("Error while giving up on an event", error);
             }
         };
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff, waiting);

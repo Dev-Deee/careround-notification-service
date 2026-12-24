@@ -106,6 +106,13 @@ class KafkaErrorHandlingConfigTest {
     }
 
     @Test
+    void anErrorWhileGivingUpDoesNotStopTheListener() {
+        when(givenUp.record(any(), any())).thenThrow(new NoClassDefFoundError("x")).thenReturn(true);
+        // tried again from the start instead of leaving the error handler as an Error, which ends the container
+        assertThat(attempts("PATIENT_EMERGENCY_DECLARED", new IllegalStateException())).isEqualTo(10);
+    }
+
+    @Test
     void anEmergencyThatWaitsForTheDatabaseSaysSo(CapturedOutput output) {
         attempts("PATIENT_EMERGENCY_DECLARED", new CannotCreateTransactionException("no connection"));
         assertThat(output.getOut().split("the ward has NOT been told yet", -1)).hasSize(5); // attempts 3, 15, 30, 45
