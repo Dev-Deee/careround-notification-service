@@ -30,7 +30,7 @@ class NextOfKinNotificationTest {
     private final NotificationService notifications = mock(NotificationService.class);
     private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(kin, notifications, mock(AlertService.class), new FamilyMessages(templates),
             mock(HandledEventService.class), new ObjectMapper().registerModule(new JavaTimeModule())
-            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false), mock(com.dayo.careround.notificationservice.grpc.EmergencyStatusClient.class), java.time.Clock.systemUTC());
+            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false), mock(com.dayo.careround.notificationservice.grpc.EmergencyStatusClient.class));
     private final UUID id = UUID.randomUUID();
 
     private ConsumerRecord<String, String> verification() {

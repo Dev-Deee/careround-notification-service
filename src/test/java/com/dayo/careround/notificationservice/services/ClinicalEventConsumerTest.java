@@ -29,8 +29,7 @@ class ClinicalEventConsumerTest {
     private final NotificationService notifications = mock(NotificationService.class);
     private final EmergencyStatusClient emergencies = mock(EmergencyStatusClient.class);
     private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(kin,
-            notifications, alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper(), emergencies,
-            java.time.Clock.fixed(Instant.parse("2026-01-01T10:05:00Z"), java.time.ZoneOffset.UTC));
+            notifications, alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper(), emergencies);
     private final UUID patient = UUID.randomUUID(), task = UUID.randomUUID(), actor = UUID.randomUUID();
     private static final String AT = "2026-01-01T10:00:00Z";
 
@@ -103,11 +102,7 @@ class ClinicalEventConsumerTest {
     }
 
     @Test
-    void afterADelayTheFamilyIsOnlyToldOfAnEmergencyThatIsStillActive() throws Exception {
-        declaredAt("2026-01-01T10:04:30Z"); // fresh: goes out without asking
-        verifyNoInteractions(emergencies);
-        verify(notifications).send(any(), any(), any(), any(), any());
-
+    void theFamilyIsOnlyToldOfAnEmergencyThatIsStillActive() throws Exception {
         when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(true).setActive(true).build());
         declaredAt(AT);
         verify(notifications).send(any(), any(), any(), any(), any());
@@ -124,42 +119,14 @@ class ClinicalEventConsumerTest {
         verify(notifications, never()).send(any(), any(), any(), any(), any());
     }
 
-    private boolean asksRoundService(String occurredAt, String declaredAt, long written) throws Exception {
-        clearInvocations(notifications, emergencies);
-        when(kin.getPrimaryNextOfKin(patient)).thenReturn(java.util.Optional.of(NextOfKinResponse.newBuilder().setFound(true).setPhone("+2348030000000").build()));
-        when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(true).setActive(true).build());
-        String json = "{\"patientId\":\"%s\",\"occurredAt\":%s,\"declaredAt\":%s}".formatted(patient, occurredAt, declaredAt);
-        consumer.messageFamilyOfEmergency(new ConsumerRecord<>("PATIENT_EMERGENCY_DECLARED", 0, 0, written,
-                org.apache.kafka.common.record.TimestampType.CREATE_TIME, 0, 0, "emergency-declared-" + episode, json,
-                new org.apache.kafka.common.header.internals.RecordHeaders(), java.util.Optional.empty()));
-        verify(notifications).send(any(), any(), any(), any(), any());
-        return !mockingDetails(emergencies).getInvocations().isEmpty();
-    }
-
     @Test
-    void theAgeOfAnEmergencyIsTakenFromTheEarliestTimeKnown() throws Exception {
-        String old = "\"" + AT + "\"", fresh = "\"2026-01-01T10:04:30Z\"", ahead = "\"2026-01-01T11:00:00Z\"";
-        long writtenOld = Instant.parse(AT).toEpochMilli(), writtenNow = Instant.parse("2026-01-01T10:04:31Z").toEpochMilli();
-        assertThat(asksRoundService(old, fresh, writtenNow)).isTrue(); // occurredAt counts, as round-service sends it
-        assertThat(asksRoundService(fresh, old, writtenNow)).isFalse();
-        assertThat(asksRoundService("null", "null", writtenNow)).isFalse();
-        assertThat(asksRoundService("null", "null", writtenOld)).isTrue();
-        assertThat(asksRoundService("null", "null", -1)).isTrue();
-        assertThat(asksRoundService(fresh, fresh, -1)).isFalse();
-        assertThat(asksRoundService(ahead, ahead, writtenOld)).isTrue();
-        assertThat(asksRoundService(ahead, ahead, Instant.parse("2026-01-01T11:00:00Z").toEpochMilli())).isTrue(); // round-service's clock an hour ahead
-        assertThat(asksRoundService("\"2026-01-01T10:05:01Z\"", "null", -1)).isFalse(); // a second ahead is normal
-        assertThat(asksRoundService("\"2026-01-01T10:05:04.999Z\"", "null", -1)).isFalse();
-        assertThat(asksRoundService("\"2026-01-01T10:05:05Z\"", "null", -1)).isTrue(); // five seconds ahead is not
-        assertThat(asksRoundService("\"2026-01-01T10:04:00Z\"", "null", writtenNow)).isTrue(); // exactly a minute
-    }
-
-    @Test
-    void anEventDatedInTheFutureWhoseEmergencyIsOverIsRecordedAndNotSent() throws Exception {
+    void theTimesInTheEventDecideNothing() throws Exception {
         when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(true).setActive(false).build());
-        declaredAt("2026-01-01T11:00:00Z");
-        verify(notifications, never()).send(any(), any(), any(), any(), any());
-        verify(notifications).recordFailure(eq("emergency-declared-" + episode), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient));
+        for (Instant at : new Instant[]{Instant.now(), Instant.now().minusSeconds(3), Instant.now().plusSeconds(3600), Instant.parse(AT)}) {
+            declaredAt(at.toString());
+            verify(notifications, never()).send(any(), any(), any(), any(), any());
+            verify(notifications).recordFailure(eq("emergency-declared-" + episode), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient));
+        }
     }
 
     @Test
@@ -189,10 +156,11 @@ class ClinicalEventConsumerTest {
 
     @Test
     void theWardsAlertNeverWaitsForTheFamilysMessage() throws Exception {
-        var event = record("PATIENT_EMERGENCY_DECLARED", "emergency-declared-1", "{\"patientId\":\"%s\",\"wardId\":null,\"declaredAt\":\"2026-01-01T10:04:30Z\"}".formatted(patient));
+        var event = record("PATIENT_EMERGENCY_DECLARED", "emergency-declared-" + episode, "{\"patientId\":\"%s\",\"wardId\":null,\"declaredAt\":\"2026-01-01T10:04:30Z\"}".formatted(patient));
+        when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(true).setActive(true).build());
         when(kin.getPrimaryNextOfKin(patient)).thenThrow(new IllegalStateException("patient-service down"));
         consumer.handleEmergencyDeclared(event);
-        verify(alerts).raiseEmergencyAlert(any(), eq("emergency-declared-1"));
+        verify(alerts).raiseEmergencyAlert(any(), eq("emergency-declared-" + episode));
         verifyNoInteractions(kin);
 
         clearInvocations(alerts);

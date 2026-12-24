@@ -88,8 +88,26 @@ class GivenUpEventsTest {
     }
 
     @Test
+    void anOverdueAlertThatIsGivenUpOnIsSavedAndShownToo(CapturedOutput output) {
+        UUID task = UUID.randomUUID();
+        for (String topic : new String[]{"MEDICATION_OVERDUE", "TASK_OVERDUE"}) {
+            clearInvocations(failed, publisher);
+            giveUp(topic, "notification-service-group", "{\"patientId\":\"" + patient + "\",\"taskPublicId\":\"" + task + "\"}", new IllegalStateException());
+            ArgumentCaptor<FailedAlert> saved = ArgumentCaptor.forClass(FailedAlert.class);
+            verify(failed).saveAndFlush(saved.capture());
+            assertThat(saved.getValue()).returns(topic, FailedAlert::getEventType).returns(patient, FailedAlert::getPatientId);
+            ArgumentCaptor<AlertMessage> pushed = ArgumentCaptor.forClass(AlertMessage.class);
+            verify(publisher).publish(pushed.capture());
+            assertThat(pushed.getValue()).returns(topic, AlertMessage::type).returns(task, AlertMessage::taskPublicId)
+                    .returns(topic.startsWith("MED") ? "CRITICAL" : "HIGH", AlertMessage::severity);
+        }
+        assertThat(output).contains("ERROR").contains("may NOT have been alerted").doesNotContain("EMERGENCY");
+        verifyNoInteractions(notifications);
+    }
+
+    @Test
     void otherEventsAreOnlyDeadLettered() {
-        giveUp("TASK_OVERDUE", "notification-service-group", event(), new IllegalStateException());
+        giveUp("TASK_COMPLETED", "notification-service-group", event(), new IllegalStateException());
         verifyNoInteractions(notifications, failed, publisher);
     }
 

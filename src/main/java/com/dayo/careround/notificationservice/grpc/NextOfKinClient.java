@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class NextOfKinClient {
 
-    @GrpcClient("patient-service")
+    @GrpcClient(value = "patient-service", interceptors = CallerKey.class)
     private PatientCensusServiceGrpc.PatientCensusServiceBlockingStub patientStub;
 
     // Calls run on Kafka listener threads; without a deadline a hung peer blocks the listener indefinitely.

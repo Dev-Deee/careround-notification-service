@@ -59,7 +59,7 @@ public class KafkaErrorHandlingConfig {
         // waits too, or the alert would be raised for an emergency that is already over.
         handler.setBackOffFunction((record, e) -> EMERGENCY_TOPICS.contains(record.topic()) && databaseFails(e)
                 ? new FixedBackOff(2000L, FixedBackOff.UNLIMITED_ATTEMPTS) : null); // null: the back-off above
-        handler.setRetryListeners(KafkaErrorHandlingConfig::reportWaitingEmergency);
+        handler.setRetryListeners((record, e, attempt) -> reportWaitingEmergency(record, e, attempt, givenUp));
         return handler;
     }
 
@@ -72,9 +72,10 @@ public class KafkaErrorHandlingConfig {
     }
 
     // Waiting is right, waiting silently is not: ERROR at the third attempt and every 15th.
-    private static void reportWaitingEmergency(ConsumerRecord<?, ?> record, Exception e, int attempt) {
+    private static void reportWaitingEmergency(ConsumerRecord<?, ?> record, Exception e, int attempt, GivenUpEvents givenUp) {
         if (EMERGENCY_TOPICS.contains(record.topic()) && databaseFails(e) && (attempt == 3 || attempt % 15 == 0)) {
             log.error("{} {} still waits for the database (attempt {}): the ward has NOT been told yet", record.topic(), record.key(), attempt);
+            if (attempt == 3) givenUp.waiting(record); // once, on the admins' screens
         }
     }
 }

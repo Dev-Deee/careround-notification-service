@@ -6,7 +6,7 @@ import lombok.Data;
 import java.time.Instant;
 import java.util.UUID;
 
-// An emergency event that could not be turned into (or taken off) the ward's alert and went to the dead letters. Ids only.
+// An emergency or overdue event that could not be turned into (or taken off) the ward's alert and went to the dead letters. Ids only.
 @Data
 @Entity
 @Table(name = "failed_alerts")

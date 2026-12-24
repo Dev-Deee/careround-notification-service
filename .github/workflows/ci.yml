@@ -1,0 +1,56 @@
+name: CI
+on:
+  push:
+    branches: [develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+        env:
+          POSTGRES_PASSWORD: only-for-this-job
+          POSTGRES_DB: careround_notification_db
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 5s --health-retries 20
+    env: # nothing secret: these exist only for the length of the job. Kafka and Redis are not needed to start.
+      DB_USERNAME: postgres
+      DB_PASSWORD: only-for-this-job
+      KAFKA_BOOTSTRAP_SERVERS: 127.0.0.1:1
+      SPRING_DATA_REDIS_PORT: 1
+    steps:
+      # Pinned to a commit: a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Keys for this job
+        run: |
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/key.pem"
+          {
+            echo "JWT_PRIVATE_KEY=$(paste -sd'|' "$RUNNER_TEMP/key.pem")"
+            echo "JWT_PUBLIC_KEY=$(openssl pkey -pubout -in "$RUNNER_TEMP/key.pem" | paste -sd'|')"
+            echo "NOTIFICATION_GRPC_KEY=$(openssl rand -hex 32)"
+            echo "SEED_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "SEED_ADMIN_EMAIL=ci@example.com"
+            echo "SEED_ADMIN_PHONE=+2348030000000"
+          } >> "$GITHUB_ENV"
+      - name: Fetch Maven # the download is refused now and then
+        run: for i in 1 2 3; do ./mvnw -v && exit 0; sleep 20; done; exit 1
+      # All tests, also the one that starts the whole service: for a service with a database that proves the migrations fit.
+      - name: Build and test
+        run: ./mvnw -B -ntp clean package
