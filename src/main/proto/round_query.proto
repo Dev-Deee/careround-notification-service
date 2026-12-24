@@ -8,6 +8,7 @@ option java_multiple_files = true;
 // Served by round-service (gRPC port 9096) for notification-service: where a manually escalated round belongs.
 service RoundQueryService {
   rpc GetRoundWard (RoundWardRequest) returns (RoundWardResponse);
+  rpc GetEmergencyStatus (EmergencyStatusRequest) returns (EmergencyStatusResponse);
 }
 
 message RoundWardRequest {
@@ -17,4 +18,13 @@ message RoundWardRequest {
 message RoundWardResponse {
   bool found = 1;
   string ward_id = 2; // empty when not found
+}
+
+message EmergencyStatusRequest {
+  string episode_id = 1; // the id in emergency-declared-{episodeId}
+}
+
+message EmergencyStatusResponse {
+  bool found = 1;
+  bool active = 2; // declared and not stabilized yet
 }

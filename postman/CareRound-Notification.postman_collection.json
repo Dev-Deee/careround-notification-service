@@ -640,7 +640,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"firstName\": \"Ngozi\",\n  \"lastName\": \"Run{{runId}}\",\n  \"phone\": \"0807{{runId}}\",\n  \"email\": \"kin.{{runId}}@example.com\",\n  \"relationship\": \"SPOUSE\",\n  \"languagePreference\": \"Igbo\"\n}"
+              "raw": "{\n  \"firstName\": \"Ngozi\",\n  \"lastName\": \"Run{{runId}}\",\n  \"phone\": \"080{{runId}}\",\n  \"email\": \"kin.{{runId}}@example.com\",\n  \"relationship\": \"SPOUSE\",\n  \"languagePreference\": \"Igbo\"\n}"
             }
           },
           "response": [],
@@ -824,7 +824,7 @@
                 "health"
               ]
             },
-            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> 0807<runId>]: Please contact the ward immediately regarding your family member.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
+            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> +234***<last 4 digits>]: Please contact the ward immediately regarding your family member.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
           },
           "event": [
             {
@@ -833,7 +833,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "// notification-service console should show (within a few seconds of the outbox tick):",
-                  "//   NOTIFICATION [SMS -> 0807<runId>]: Please contact the ward immediately regarding your family member.",
+                  "//   NOTIFICATION [SMS -> +234***<last 4 digits>]: Please contact the ward immediately regarding your family member.",
                   "// The message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):",
                   "//   docker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"",
                   "// Kafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
@@ -1169,7 +1169,7 @@
                 "health"
               ]
             },
-            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> 0807<runId>]: There is an update regarding your family member. Please contact the ward.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'review-completed-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
+            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> +234***<last 4 digits>]: There is an update regarding your family member. Please contact the ward.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'review-completed-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
           },
           "event": [
             {
@@ -1178,7 +1178,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "// notification-service console should show (within a few seconds of the outbox tick):",
-                  "//   NOTIFICATION [SMS -> 0807<runId>]: There is an update regarding your family member. Please contact the ward.",
+                  "//   NOTIFICATION [SMS -> +234***<last 4 digits>]: There is an update regarding your family member. Please contact the ward.",
                   "// The message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):",
                   "//   docker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'review-completed-%' ORDER BY sent_at DESC LIMIT 3;\"",
                   "// Kafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."

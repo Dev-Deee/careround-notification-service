@@ -12,6 +12,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
+import java.util.UUID;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -64,9 +67,19 @@ public class NotificationService {
         }
     }
 
+    public boolean isRecorded(String idempotencyKey) {
+        return sentNotificationRepository.existsByIdempotencyKey(idempotencyKey);
+    }
+
     // Records a notification that could not be sent so it is visible to admins (and not silently dropped).
     public void recordFailure(String idempotencyKey, NotificationChannel channel, String recipient,
                               String eventType, String reason) {
+        recordFailure(idempotencyKey, channel, recipient, eventType, reason, null);
+    }
+
+    // With the patient, a family message can be resent later.
+    public void recordFailure(String idempotencyKey, NotificationChannel channel, String recipient,
+                              String eventType, String reason, UUID patientId) {
         if (sentNotificationRepository.existsByIdempotencyKey(idempotencyKey)) {
             log.info("Notification with key {} already recorded — skipping duplicate", idempotencyKey);
             return;
@@ -75,6 +88,7 @@ public class NotificationService {
         try {
             SentNotification failed = newRecord(idempotencyKey, channel, recipient, eventType, NotificationStatus.FAILED);
             failed.setFailureReason(reason);
+            failed.setPatientId(patientId);
             sentNotificationRepository.saveAndFlush(failed);
         } catch (DataIntegrityViolationException e) {
             if (!sentNotificationRepository.existsByIdempotencyKey(idempotencyKey)) {
@@ -82,6 +96,22 @@ public class NotificationService {
             }
             log.info("Notification with key {} already recorded — skipping duplicate", idempotencyKey);
         }
+    }
+
+    // False when it was sent in the meantime. If dispatch throws, the record stays FAILED.
+    public boolean resend(UUID id, NotificationChannel channel, String recipient, String body, UUID adminId) {
+        return Boolean.TRUE.equals(transactionTemplate.execute(tx -> {
+            SentNotification failed = sentNotificationRepository.findForResend(id).orElseThrow();
+            if (failed.getStatus() == NotificationStatus.SENT) return false;
+            failed.setChannel(channel);
+            failed.setRecipient(recipient);
+            failed.setStatus(NotificationStatus.SENT);
+            failed.setResentAt(Instant.now());
+            failed.setResentBy(adminId);
+            sentNotificationRepository.saveAndFlush(failed);
+            dispatch(failed.getIdempotencyKey(), channel, recipient, body, logDeliveryPayload);
+            return true;
+        }));
     }
 
     private void dispatch(String idempotencyKey, NotificationChannel channel, String recipient, String body, boolean logBody) {
