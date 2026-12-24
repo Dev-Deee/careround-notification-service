@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class ActivationTokenClient {
 
-    @GrpcClient("auth-service")
+    @GrpcClient(value = "auth-service", interceptors = CallerKey.class)
     private ActivationTokenServiceGrpc.ActivationTokenServiceBlockingStub activationStub;
 
     // Calls run on Kafka listener threads; without a deadline a hung peer blocks the listener indefinitely.

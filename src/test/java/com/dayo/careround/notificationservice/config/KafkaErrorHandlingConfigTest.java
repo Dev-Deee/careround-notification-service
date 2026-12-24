@@ -126,5 +126,6 @@ class KafkaErrorHandlingConfigTest {
         attempts("PATIENT_EMERGENCY_DECLARED", new CannotCreateTransactionException("no connection"));
         assertThat(output.getOut().split("the ward has NOT been told yet", -1)).hasSize(5); // attempts 3, 15, 30, 45
         assertThat(output.getOut()).contains("(attempt 3): the ward has NOT been told yet"); // after seconds, not half a minute
+        org.mockito.Mockito.verify(givenUp).waiting(any()); // the admins see it on their screens, once
     }
 }

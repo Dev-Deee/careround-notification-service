@@ -23,7 +23,8 @@ import java.util.UUID;
 
 /**
  * Called when a listener gives up on an event, before the event goes to the dead letters, which nobody reads. A family message
- * is saved as FAILED (admins can resend it); an emergency the ward was not alerted to is logged, saved and pushed to the admins.
+ * is saved as FAILED (admins can resend it); an emergency or an overdue order or task the ward was not alerted to is logged,
+ * saved and pushed to the admins.
  * While the database is away this throws, so the event is not given up on but starts over.
  */
 @Slf4j
@@ -34,7 +35,7 @@ public class GivenUpEvents {
     public static final String FAMILY_GROUP = "notification-service-family-group";
     private static final String DECLARED = "PATIENT_EMERGENCY_DECLARED";
     private static final Set<String> FAMILY_TOPICS = Set.of("PATIENT_REVIEW_COMPLETED", "NOK_VERIFICATION_REQUESTED");
-    private static final Set<String> ALERT_TOPICS = Set.of(DECLARED, "PATIENT_EMERGENCY_RESOLVED");
+    private static final Set<String> ALERT_TOPICS = Set.of(DECLARED, "PATIENT_EMERGENCY_RESOLVED", "MEDICATION_OVERDUE", "TASK_OVERDUE");
 
     private final NotificationService notificationService;
     private final FailedAlertRepository failedAlerts;
@@ -53,7 +54,7 @@ public class GivenUpEvents {
         if (patientId == null) patientId = id(event, "patientPublicId");
         try {
             if (family) notificationService.recordFailure(key, NotificationChannel.SMS, "", record.topic(), cause, patientId);
-            else alertLost(record.topic(), key, cause, patientId, id(event, "wardId"));
+            else alertLost(record.topic(), key, cause, patientId, id(event, "wardId"), id(event, "taskPublicId"));
             return true;
         } catch (Throwable e) { // an Error too: it would stop the listener for good
             if (DatabaseOutage.causes(e)) throw e;
@@ -63,18 +64,28 @@ public class GivenUpEvents {
         }
     }
 
-    private void alertLost(String topic, String key, String cause, UUID patientId, UUID wardId) {
+    /** An emergency held up because the database is away. The ward cannot be told; the admins still can. */
+    public void waiting(ConsumerRecord<?, ?> record) {
+        JsonNode event = read(record);
+        try {
+            announce(record.topic(), key(record), id(event, "patientId"), id(event, "wardId"), null);
+        } catch (RuntimeException e) {
+            log.error("The admins could not be told of waiting emergency {} either: {}", record.key(), e.getClass().getSimpleName());
+        }
+    }
+
+    private void alertLost(String topic, String key, String cause, UUID patientId, UUID wardId, UUID task) {
         String event = topic + " " + key;
-        log.error("EMERGENCY {} given up on: {}. Patient {}, ward {}. {}", event, cause, patientId, wardId,
-                DECLARED.equals(topic) ? "The ward may NOT have been alerted" : "The alert may still be escalating");
+        log.error("{}{} given up on: {}. Patient {}, ward {}. {}", topic.endsWith("_OVERDUE") ? "" : "EMERGENCY ", event, cause, patientId, wardId,
+                "PATIENT_EMERGENCY_RESOLVED".equals(topic) ? "The alert may still be escalating" : "The ward may NOT have been alerted");
         try {
             save(topic, key, cause, patientId, wardId);
         } catch (RuntimeException | Error e) {
             if (DatabaseOutage.causes(e)) throw e; // it all starts over: announced then
-            announce(topic, key, patientId, wardId); // now the only thing the admins get
+            announce(topic, key, patientId, wardId, task); // now the only thing the admins get
             throw e;
         }
-        announce(topic, key, patientId, wardId);
+        announce(topic, key, patientId, wardId, task);
     }
 
     private void save(String topic, String key, String cause, UUID patientId, UUID wardId) {
@@ -89,10 +100,10 @@ public class GivenUpEvents {
     }
 
     // At once on the admins' screens too. alertId is null: there is no alert to acknowledge.
-    private void announce(String topic, String key, UUID patientId, UUID wardId) {
-        if (DECLARED.equals(topic)) {
-            alertPublisher.publish(new AlertMessage(AlertMessage.SCHEMA_VERSION, AlertMessage.ALERT_ESCALATED, null, key, DECLARED,
-                    wardId, patientId, Instant.now(), null, null, "CRITICAL", false, null, 2));
+    private void announce(String topic, String key, UUID patientId, UUID wardId, UUID task) {
+        if (!"PATIENT_EMERGENCY_RESOLVED".equals(topic)) {
+            alertPublisher.publish(new AlertMessage(AlertMessage.SCHEMA_VERSION, AlertMessage.ALERT_ESCALATED, null, key, topic,
+                    wardId, patientId, Instant.now(), null, null, "TASK_OVERDUE".equals(topic) ? "HIGH" : "CRITICAL", false, task, 2));
         }
     }
 

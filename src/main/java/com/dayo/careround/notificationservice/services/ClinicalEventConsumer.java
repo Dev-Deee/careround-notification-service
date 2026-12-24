@@ -25,9 +25,6 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,8 +36,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ClinicalEventConsumer {
 
-    private static final Duration FRESH = Duration.ofMinutes(1);
-
     private final NextOfKinClient nextOfKinClient;
     private final NotificationService notificationService;
     private final AlertService alertService;
@@ -48,7 +43,6 @@ public class ClinicalEventConsumer {
     private final HandledEventService handledEventService;
     private final ObjectMapper objectMapper;
     private final EmergencyStatusClient emergencyStatusClient;
-    private final Clock clock;
 
     @KafkaListener(topics = "PATIENT_REVIEW_COMPLETED", groupId = "notification-service-group")
     public void handleReviewCompleted(ConsumerRecord<String, String> record) throws JsonProcessingException {
@@ -82,10 +76,10 @@ public class ClinicalEventConsumer {
             requirePatientId(event.patientId(), "PATIENT_EMERGENCY_DECLARED", key);
             try {
                 if (notificationService.isRecorded(key)) return; // read again: sent, or already listed as FAILED
-                if (tooLate(declaredAt(event, record), key)) {
-                    log.warn("Family of patient {} not told of emergency {}: it could not be sent in time and the emergency is not shown as active any more", event.patientId(), key);
+                if (!stillActive(key)) {
+                    log.warn("Family of patient {} not told of emergency {}: round-service does not show it as active any more", event.patientId(), key);
                     notificationService.recordFailure(key, NotificationChannel.SMS, "", "PATIENT_EMERGENCY_DECLARED",
-                            "could not be sent in time, and round-service does not show the emergency as active any more", event.patientId());
+                            "round-service does not show the emergency as active any more", event.patientId());
                     return;
                 }
                 notifyNextOfKin(event.patientId(), key, "PATIENT_EMERGENCY_DECLARED");
@@ -95,19 +89,10 @@ public class ClinicalEventConsumer {
         });
     }
 
-    // The earlier of the event's own time and the time it was written to Kafka: it may have waited in the outbox or been written late.
-    private static Instant declaredAt(PatientEmergencyDeclaredEvent event, ConsumerRecord<String, String> record) {
-        Instant declared = event.occurredAt() != null ? event.occurredAt() : event.declaredAt();
-        Instant written = Instant.ofEpochMilli(record.timestamp()); // -1 when unknown
-        return declared == null || record.timestamp() >= 0 && written.isBefore(declared) ? written : declared;
-    }
-
-    // After an outage of the database or Kafka the event can be hours old. A fresh one goes out without asking.
-    private boolean tooLate(Instant declared, String key) {
-        Instant now = clock.instant();
-        // A time still to come means round-service's clock runs ahead: then the age says nothing, so ask.
-        if (declared.isAfter(now.minus(FRESH)) && declared.isBefore(now.plusSeconds(5))) return false;
-        return !EmergencyStatusClient.episodeOf(key).map(episode -> emergencyStatusClient.get(episode).getActive()).orElse(false);
+    // Always asked, however new the event looks: its age would come from two clocks, and one that runs ahead made an old
+    // emergency look new. Without an answer the message is tried again, then listed as FAILED, where an admin can resend it.
+    private boolean stillActive(String key) {
+        return EmergencyStatusClient.episodeOf(key).map(episode -> emergencyStatusClient.get(episode).getActive()).orElse(false);
     }
 
     @KafkaListener(topics = "PATIENT_EMERGENCY_RESOLVED", groupId = "notification-service-group")
