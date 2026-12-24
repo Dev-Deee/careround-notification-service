@@ -67,6 +67,10 @@ public class NotificationService {
         }
     }
 
+    public boolean isRecorded(String idempotencyKey) {
+        return sentNotificationRepository.existsByIdempotencyKey(idempotencyKey);
+    }
+
     // Records a notification that could not be sent so it is visible to admins (and not silently dropped).
     public void recordFailure(String idempotencyKey, NotificationChannel channel, String recipient,
                               String eventType, String reason) {

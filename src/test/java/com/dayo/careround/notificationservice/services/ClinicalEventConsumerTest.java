@@ -124,6 +124,48 @@ class ClinicalEventConsumerTest {
         verify(notifications, never()).send(any(), any(), any(), any(), any());
     }
 
+    private boolean asksRoundService(String occurredAt, String declaredAt, long written) throws Exception {
+        clearInvocations(notifications, emergencies);
+        when(kin.getPrimaryNextOfKin(patient)).thenReturn(java.util.Optional.of(NextOfKinResponse.newBuilder().setFound(true).setPhone("+2348030000000").build()));
+        when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(true).setActive(true).build());
+        String json = "{\"patientId\":\"%s\",\"occurredAt\":%s,\"declaredAt\":%s}".formatted(patient, occurredAt, declaredAt);
+        consumer.messageFamilyOfEmergency(new ConsumerRecord<>("PATIENT_EMERGENCY_DECLARED", 0, 0, written,
+                org.apache.kafka.common.record.TimestampType.CREATE_TIME, 0, 0, "emergency-declared-" + episode, json,
+                new org.apache.kafka.common.header.internals.RecordHeaders(), java.util.Optional.empty()));
+        verify(notifications).send(any(), any(), any(), any(), any());
+        return !mockingDetails(emergencies).getInvocations().isEmpty();
+    }
+
+    @Test
+    void theAgeOfAnEmergencyIsTakenFromTheEarliestTimeKnown() throws Exception {
+        String old = "\"" + AT + "\"", fresh = "\"2026-01-01T10:04:30Z\"", ahead = "\"2026-01-01T11:00:00Z\"";
+        long writtenOld = Instant.parse(AT).toEpochMilli(), writtenNow = Instant.parse("2026-01-01T10:04:31Z").toEpochMilli();
+        assertThat(asksRoundService(old, fresh, writtenNow)).isTrue(); // occurredAt counts, as round-service sends it
+        assertThat(asksRoundService(fresh, old, writtenNow)).isFalse();
+        assertThat(asksRoundService("null", "null", writtenNow)).isFalse();
+        assertThat(asksRoundService("null", "null", writtenOld)).isTrue();
+        assertThat(asksRoundService("null", "null", -1)).isTrue();
+        assertThat(asksRoundService(fresh, fresh, -1)).isFalse();
+        assertThat(asksRoundService(ahead, ahead, writtenOld)).isTrue(); // a clock an hour ahead
+        assertThat(asksRoundService("\"2026-01-01T10:04:00Z\"", "null", writtenNow)).isTrue(); // exactly a minute
+    }
+
+    @Test
+    void anEventReadAgainIsNotJudgedAgain() throws Exception {
+        when(notifications.isRecorded("emergency-declared-" + episode)).thenReturn(true);
+        declaredAt(AT);
+        verifyNoInteractions(emergencies);
+        verify(notifications, never()).recordFailure(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void theWardsAlertForAnOldEmergencyIsRaisedWithoutAskingAnyone() throws Exception {
+        consumer.handleEmergencyDeclared(record("PATIENT_EMERGENCY_DECLARED", "emergency-declared-" + episode,
+                "{\"patientId\":\"%s\",\"wardId\":null,\"occurredAt\":\"%s\"}".formatted(patient, AT)));
+        verify(alerts).raiseEmergencyAlert(any(), eq("emergency-declared-" + episode));
+        verifyNoInteractions(emergencies, kin);
+    }
+
     @Test
     void anOldEventThatNamesNoEmergencyIsRecordedAndNotSent() throws Exception {
         consumer.messageFamilyOfEmergency(record("PATIENT_EMERGENCY_DECLARED", "something-else",

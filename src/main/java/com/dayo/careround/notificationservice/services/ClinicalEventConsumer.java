@@ -81,8 +81,8 @@ public class ClinicalEventConsumer {
             String key = IdempotencyKeys.fromRecord(record);
             requirePatientId(event.patientId(), "PATIENT_EMERGENCY_DECLARED", key);
             try {
-                Instant declared = event.occurredAt() != null ? event.occurredAt() : event.declaredAt();
-                if (tooLate(declared != null ? declared : Instant.ofEpochMilli(record.timestamp()), key)) {
+                if (notificationService.isRecorded(key)) return; // read again: sent, or already listed as FAILED
+                if (tooLate(declaredAt(event, record), key)) {
                     log.warn("Family of patient {} not told of emergency {}: it could not be sent in time and the emergency is not shown as active any more", event.patientId(), key);
                     notificationService.recordFailure(key, NotificationChannel.SMS, "", "PATIENT_EMERGENCY_DECLARED",
                             "could not be sent in time, and round-service does not show the emergency as active any more", event.patientId());
@@ -93,6 +93,13 @@ public class ClinicalEventConsumer {
                 throw new FamilyMessageException(e); // retried four times like other events, not without end like the alert
             }
         });
+    }
+
+    // The earlier of the event's own time and the time it was written to Kafka: a clock that runs ahead must not make an old event look new.
+    private static Instant declaredAt(PatientEmergencyDeclaredEvent event, ConsumerRecord<String, String> record) {
+        Instant declared = event.occurredAt() != null ? event.occurredAt() : event.declaredAt();
+        Instant written = Instant.ofEpochMilli(record.timestamp()); // -1 when unknown
+        return declared == null || record.timestamp() >= 0 && written.isBefore(declared) ? written : declared;
     }
 
     // After an outage of the database or Kafka the event can be hours old. A fresh one goes out without asking.
