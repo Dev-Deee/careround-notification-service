@@ -40,4 +40,15 @@ public class SentNotification {
     // Why a FAILED record was not sent (no recipient, gRPC lookup failed, ...). Null for SENT.
     @Column
     private String failureReason;
+
+    // 11a, nullable: needed to resend a FAILED family message. Null on older rows and when the event named no patient.
+    @Column
+    private UUID patientId;
+
+    // Set when an admin resent it; failureReason then still says why it failed at first.
+    @Column
+    private Instant resentAt;
+
+    @Column
+    private UUID resentBy;
 }

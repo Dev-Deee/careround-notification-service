@@ -64,4 +64,11 @@ class GlobalExceptionHandlerNotFoundTest {
 
     @SuppressWarnings("unused")
     private void sample(UUID id) { }
+
+    @Test
+    void aRefusedResendIs409WithACode() {
+        ResponseEntity<Map<String, Object>> r = handler.handleResendRefused(new ResendRefusedException("EMERGENCY_OVER", "why"));
+        assertThat(r.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(r.getBody()).containsEntry("code", "EMERGENCY_OVER").containsEntry("message", "why").containsEntry("status", 409);
+    }
 }

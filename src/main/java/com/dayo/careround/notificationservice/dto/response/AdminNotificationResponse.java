@@ -14,6 +14,9 @@ public record AdminNotificationResponse(
         NotificationChannel channel,
         NotificationStatus status,
         String recipientMasked,
-        String failureReason, // null for SENT, and for failures recorded before the column existed
-        Instant sentAt
+        String failureReason, // why it failed (kept after a resend); null when it never did, and on old rows
+        Instant sentAt,       // when the record was made
+        UUID patientId,       // null on old rows, and when the event named no patient
+        Instant resentAt,
+        UUID resentBy
 ) {}

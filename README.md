@@ -5,7 +5,8 @@ Kafka consumer that turns CareRound events into notifications. HTTP 8087 (actuat
 | Topic | Sends |
 |---|---|
 | `user.registered` / `user.verification_resent` | Activation email. The link is fetched from auth-service over gRPC; tokens never travel through Kafka. |
-| `PATIENT_EMERGENCY_DECLARED` / `PATIENT_REVIEW_COMPLETED` | SMS (or email) to the patient's primary next-of-kin, with no clinical detail. |
+| `PATIENT_EMERGENCY_DECLARED` / `PATIENT_REVIEW_COMPLETED` | SMS to the patient's first next-of-kin who verified their phone and has not revoked, in their language (`notification_templates`, else English), with no clinical detail. If there is none, a FAILED notification records why. |
+| `NOK_VERIFICATION_REQUESTED` | (patient-service) SMS with a one-time code. The event holds ids only; the code is fetched over gRPC and never logged, whatever `log-delivery-payload` says. |
 | `PATIENT_EMERGENCY_DECLARED` | Also saves an `Alert` and publishes `ALERT_RAISED` to Redis for realtime-service (below). |
 | `PATIENT_EMERGENCY_RESOLVED` | No SMS: publishes `ALERT_RESOLVED` to Redis and stops the emergency alert's escalation. |
 | `MEDICATION_OVERDUE` | Two **targeted** CRITICAL alerts (must be acknowledged): the prescriber, and the ward's active charge nurse. No SMS/email. |
@@ -27,9 +28,11 @@ Kafka record key, and `ALERT_RAISED` is published to the Redis channel `app.aler
 - A redelivered or replayed event finds its `sourceEventId` and creates/publishes nothing.
 - The ward's alert is raised by a listener alone in its group (`notification-service-emergency-group`, 10 s session), so
   no other listener can hold it up while Kafka rebalances. At its first start the group reads the topic from the
-  beginning; events that already have an alert are skipped.
+  beginning: events that already have an alert are skipped, but an old emergency that never got one is raised as new, and
+  old unusable events are reported again. **Before the first start, copy the offsets** of `notification-service-group` on
+  `PATIENT_EMERGENCY_DECLARED` to this group (and to `notification-service-family-group`), with the service stopped.
 - The next-of-kin SMS is sent by a second listener in its own group (`notification-service-family-group`), so a slow or
-  failing SMS delays no alert. Only that listener's failures are retried and dead-lettered as described below.
+  failing SMS delays no alert. Both listeners' failures are handled as described below, each for its own group.
 - Redis is fire-and-forget (500 ms timeouts). A failed publish is logged at ERROR and never fails the listener; the Alert
   row stays and clients recover it from the replay endpoint.
 
@@ -172,7 +175,7 @@ are never logged at WARN/ERROR.
 
 ## Failed events and the `-dlt` topics
 
-When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). A failure that is not the database's (an unusable event, a programming error) still stops after the four retries. **Nothing consumes the `-dlt` topics.** Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
+When a listener fails, the record is retried 4 times (1 s, 2 s, 4 s, 8 s) and then published to `<topic>-dlt`, for example `PATIENT_EMERGENCY_DECLARED-dlt`. Unparseable JSON and events without an id go there straight away, without retries. Exception: `PATIENT_EMERGENCY_DECLARED` and `PATIENT_EMERGENCY_RESOLVED` are retried, 2 s apart, for as long as the database fails (an attempt may itself wait 30 s for a connection). A failure that is not the database's (an unusable event, a programming error) still stops after the four retries. Family messages and emergency events are first recorded for the admins (see *Admin: delivery log*). **Nothing consumes the `-dlt` topics.** A family message is resent through the admin endpoint; replaying its dead letter does nothing. Reprocessing is manual, and replaying is safe: a record that has been sent since is skipped.
 
 **1. See what is there (key | value):**
 
@@ -186,7 +189,7 @@ docker exec careround-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap
 docker exec careround-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic PATIENT_EMERGENCY_DECLARED-dlt --from-beginning --timeout-ms 5000 --formatter-property print.headers=true --formatter-property print.value=false | strings | grep -oE 'kafka_dlt-exception-cause-fqcn:[^,]+'
 ```
 
-- For a failed family message the exception is `FamilyMessageException`, with the real cause in its message. **Before replaying one, check that the emergency is still going on:** the text says "contact the ward immediately".
+- For a failed family message the exception is `FamilyMessageException`, with the real cause in its message. Resend it through the admin endpoint, which checks that the emergency is still going on.
 - A transient cause such as `io.grpc.StatusRuntimeException` (patient or auth service down) can be replayed once the dependency is back.
 - A poison message (`JsonParseException`, `IllegalArgumentException`) fails again until the producer data is fixed. Don't replay it.
 
@@ -223,7 +226,25 @@ See `postman/` (on the `docs/postman-notification` branch until merged).
 `PATIENT_REVIEW_COMPLETED` is read with the new `roundPublicId`; its `roundId` (round internal id) is
 **deprecated**.
 
-PRD `POST /admin/notifications/{id}/resend` is not built yet (not in this phase); the list is the read half.
+Items also carry `patientId`, `resentAt` and `resentBy`; `failureReason` stays after a resend.
+
+**Every family message that is given up on, for any reason, is saved as FAILED with its cause.** While the database is away the
+event is tried again until that record can be saved.
+An emergency message more than a minute old when it is read (after an outage) goes out only if round-service still shows the
+emergency as active; otherwise it is saved as FAILED.
+
+**Deployment order (11a): patient-service on every instance, then round-service, then this service.** A patient-service from
+before 11a does not say whether a contact is verified; such answers are treated as not verified, so nothing is sent.
+
+`POST /api/v1/admin/notifications/{id}/resend` (any ADMIN) sends a FAILED family message now, to the contact who is verified
+now → 204. It is refused with 409 and a `code`: `EMERGENCY_OVER` (round-service is asked just before sending),
+`EMERGENCY_UNKNOWN`, `NO_VERIFIED_CONTACT`, `ALREADY_SENT`, `NOT_RESENDABLE` (codes and activation links are requested anew; rows
+from before this version name no patient). 503 when round-service or patient-service cannot be asked: nothing is sent.
+
+`GET /api/v1/admin/notifications/failed-alerts?page&size` lists emergency events that ended in the dead letters, so that no ward
+alert was raised (or, for `PATIENT_EMERGENCY_RESOLVED`, taken off): `id`, `eventId`, `eventType`, `patientId`, `wardId`, `cause`,
+`failedAt`, `alertRaisedSince`. Each is also logged at ERROR, and a lost declaration is pushed to `/topic/admin/alerts` as
+`ALERT_ESCALATED` with a null `alertId` (there is no alert to acknowledge: **contact the ward**).
 
 ## Errors
 

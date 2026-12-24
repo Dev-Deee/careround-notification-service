@@ -32,49 +32,53 @@ public class UserEventConsumer {
 
     @KafkaListener(topics = "user.registered", groupId = "notification-service-group")
     public void handleUserRegistered(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        UserRegisteredEvent event = objectMapper.readValue(record.value(), UserRegisteredEvent.class);
-        String activationUrl = activationTokenClient.getActivationLink(requireUserId(event.userId(), record));
+        ListenerErrors.asExceptions(() -> {
+            UserRegisteredEvent event = objectMapper.readValue(record.value(), UserRegisteredEvent.class);
+            String activationUrl = activationTokenClient.getActivationLink(requireUserId(event.userId(), record));
 
-        if (activationUrl.isEmpty()) {
-            notificationService.recordFailure(IdempotencyKeys.fromRecord(record), NotificationChannel.EMAIL,
-                    event.email(), "user.registered", ACTIVATION_TOKEN_EXPIRED);
-            return;
-        }
+            if (activationUrl.isEmpty()) {
+                notificationService.recordFailure(IdempotencyKeys.fromRecord(record), NotificationChannel.EMAIL,
+                        event.email(), "user.registered", ACTIVATION_TOKEN_EXPIRED);
+                return;
+            }
 
-        String body = String.format(
-                "Welcome %s %s. Activate your account: %s",
-                event.firstName(), event.lastName(), activationUrl
-        );
+            String body = String.format(
+                    "Welcome %s %s. Activate your account: %s",
+                    event.firstName(), event.lastName(), activationUrl
+            );
 
-        notificationService.send(
-                IdempotencyKeys.fromRecord(record),
-                NotificationChannel.EMAIL,
-                event.email(),
-                "user.registered",
-                body
-        );
+            notificationService.send(
+                    IdempotencyKeys.fromRecord(record),
+                    NotificationChannel.EMAIL,
+                    event.email(),
+                    "user.registered",
+                    body
+            );
+        });
     }
 
     @KafkaListener(topics = "user.verification_resent", groupId = "notification-service-group")
     public void handleVerificationResent(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        VerificationResentEvent event = objectMapper.readValue(record.value(), VerificationResentEvent.class);
-        String activationUrl = activationTokenClient.getActivationLink(requireUserId(event.userId(), record));
+        ListenerErrors.asExceptions(() -> {
+            VerificationResentEvent event = objectMapper.readValue(record.value(), VerificationResentEvent.class);
+            String activationUrl = activationTokenClient.getActivationLink(requireUserId(event.userId(), record));
 
-        if (activationUrl.isEmpty()) {
-            notificationService.recordFailure(IdempotencyKeys.fromRecord(record), NotificationChannel.EMAIL,
-                    event.email(), "user.verification_resent", ACTIVATION_TOKEN_EXPIRED);
-            return;
-        }
+            if (activationUrl.isEmpty()) {
+                notificationService.recordFailure(IdempotencyKeys.fromRecord(record), NotificationChannel.EMAIL,
+                        event.email(), "user.verification_resent", ACTIVATION_TOKEN_EXPIRED);
+                return;
+            }
 
-        String body = String.format("Your activation link has been renewed: %s", activationUrl);
+            String body = String.format("Your activation link has been renewed: %s", activationUrl);
 
-        notificationService.send(
-                IdempotencyKeys.fromRecord(record),
-                NotificationChannel.EMAIL,
-                event.email(),
-                "user.verification_resent",
-                body
-        );
+            notificationService.send(
+                    IdempotencyKeys.fromRecord(record),
+                    NotificationChannel.EMAIL,
+                    event.email(),
+                    "user.verification_resent",
+                    body
+            );
+        });
     }
 
     private UUID requireUserId(UUID userId, ConsumerRecord<String, String> record) {

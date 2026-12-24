@@ -640,7 +640,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"firstName\": \"Ngozi\",\n  \"lastName\": \"Run{{runId}}\",\n  \"phone\": \"0807{{runId}}\",\n  \"email\": \"kin.{{runId}}@example.com\",\n  \"relationship\": \"SPOUSE\",\n  \"languagePreference\": \"Igbo\"\n}"
+              "raw": "{\n  \"firstName\": \"Ngozi\",\n  \"lastName\": \"Run{{runId}}\",\n  \"phone\": \"080{{runId}}\",\n  \"email\": \"kin.{{runId}}@example.com\",\n  \"relationship\": \"SPOUSE\",\n  \"languagePreference\": \"Igbo\"\n}"
             }
           },
           "response": [],
@@ -650,7 +650,97 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });"
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "pm.environment.set('nextOfKinId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send the contact a one-time code (202)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{nurseAccessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{patientBaseUrl}}/api/v1/patients/{{patientPublicId}}/next-of-kin/{{nextOfKinId}}/verification-code",
+              "host": [
+                "{{patientBaseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "patients",
+                "{{patientPublicId}}",
+                "next-of-kin",
+                "{{nextOfKinId}}",
+                "verification-code"
+              ]
+            },
+            "description": "The code goes to the contact by SMS only. It is never returned, logged or put on Kafka."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202', function () { pm.response.to.have.status(202); });",
+                  "pm.test('The answer holds no code', function () { pm.expect(pm.response.json()).to.not.have.property('code'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MANUAL STEP - verify the contact with the code (200)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{nurseAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{nextOfKinCode}}\"\n}"
+            },
+            "url": {
+              "raw": "{{patientBaseUrl}}/api/v1/patients/{{patientPublicId}}/next-of-kin/{{nextOfKinId}}/verify",
+              "host": [
+                "{{patientBaseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "patients",
+                "{{patientPublicId}}",
+                "next-of-kin",
+                "{{nextOfKinId}}",
+                "verify"
+              ]
+            },
+            "description": "Set nextOfKinCode in the environment to the code the contact read back. With SMS off no code is delivered, so the contact stays unverified and folders 04 and 05 record \"not verified\" instead of a message."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 and VERIFIED', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().consentStatus).to.eql('VERIFIED'); });"
                 ]
               }
             }
@@ -734,7 +824,7 @@
                 "health"
               ]
             },
-            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> 0807<runId>]: Please contact the ward immediately regarding your family member.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
+            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> +234***<last 4 digits>]: Please contact the ward immediately regarding your family member.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
           },
           "event": [
             {
@@ -743,7 +833,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "// notification-service console should show (within a few seconds of the outbox tick):",
-                  "//   NOTIFICATION [SMS -> 0807<runId>]: Please contact the ward immediately regarding your family member.",
+                  "//   NOTIFICATION [SMS -> +234***<last 4 digits>]: Please contact the ward immediately regarding your family member.",
                   "// The message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):",
                   "//   docker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"",
                   "// Kafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
@@ -1078,7 +1168,7 @@
                 "health"
               ]
             },
-            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> 0807<runId>]: There is an update regarding your family member. Please contact the ward.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'review-completed-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
+            "description": "notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> +234***<last 4 digits>]: There is an update regarding your family member. Please contact the ward.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'review-completed-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
           },
           "event": [
             {
@@ -1087,7 +1177,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "// notification-service console should show (within a few seconds of the outbox tick):",
-                  "//   NOTIFICATION [SMS -> 0807<runId>]: There is an update regarding your family member. Please contact the ward.",
+                  "//   NOTIFICATION [SMS -> +234***<last 4 digits>]: There is an update regarding your family member. Please contact the ward.",
                   "// The message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):",
                   "//   docker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'review-completed-%' ORDER BY sent_at DESC LIMIT 3;\"",
                   "// Kafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
