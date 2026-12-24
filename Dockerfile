@@ -5,7 +5,8 @@ COPY .mvn .mvn
 COPY mvnw pom.xml ./
 COPY src src
 RUN --mount=type=cache,id=careround-m2,target=/root/.m2,sharing=locked \
-    MAVEN_OPTS=-Xmx512m ./mvnw -B -q -ntp clean package -DskipTests && cp target/*-SNAPSHOT.jar /app.jar
+    export MAVEN_OPTS=-Xmx512m; for i in 1 2 3; do ./mvnw -q -v >/dev/null && break; sleep 20; done; \
+    ./mvnw -B -q -ntp clean package -DskipTests && cp target/*-SNAPSHOT.jar /app.jar
 
 FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin careround
@@ -15,6 +16,7 @@ USER 10001
 EXPOSE 8087
 # After an OutOfMemoryError nothing can be trusted any more: the JVM exits and Docker starts it again (restart policy in the compose file).
 ENV JAVA_OPTS="-Xmx256m -Xss512k -XX:MaxMetaspaceSize=160m"
-HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 \
-    CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8087/actuator/health"]
+# The image has no curl; bash can talk to a port by itself.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=300s --retries=6 \
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8087 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200'"]
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -XX:+ExitOnOutOfMemoryError -jar app.jar"]
