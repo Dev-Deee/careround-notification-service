@@ -2,7 +2,10 @@ package com.dayo.careround.notificationservice.services;
 
 import com.dayo.careround.notificationservice.config.JacksonConfig;
 import com.dayo.careround.notificationservice.escalation.HandledEventService;
+import com.dayo.careround.notificationservice.grpc.EmergencyStatusClient;
 import com.dayo.careround.notificationservice.grpc.NextOfKinClient;
+import com.dayo.careround.patientservice.grpc.NextOfKinResponse;
+import com.dayo.careround.roundservice.grpc.EmergencyStatusResponse;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -23,8 +26,11 @@ class ClinicalEventConsumerTest {
     private final AlertService alerts = mock(AlertService.class);
     private final HandledEventService handled = mock(HandledEventService.class);
     private final NextOfKinClient kin = mock(NextOfKinClient.class);
+    private final NotificationService notifications = mock(NotificationService.class);
+    private final EmergencyStatusClient emergencies = mock(EmergencyStatusClient.class);
     private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(kin,
-            mock(NotificationService.class), alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper());
+            notifications, alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper(), emergencies,
+            java.time.Clock.fixed(Instant.parse("2026-01-01T10:05:00Z"), java.time.ZoneOffset.UTC));
     private final UUID patient = UUID.randomUUID(), task = UUID.randomUUID(), actor = UUID.randomUUID();
     private static final String AT = "2026-01-01T10:00:00Z";
 
@@ -87,9 +93,49 @@ class ClinicalEventConsumerTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    private final UUID episode = UUID.randomUUID();
+
+    private void declaredAt(String at) throws Exception {
+        clearInvocations(notifications, emergencies);
+        when(kin.getPrimaryNextOfKin(patient)).thenReturn(java.util.Optional.of(NextOfKinResponse.newBuilder().setFound(true).setPhone("+2348030000000").build()));
+        consumer.messageFamilyOfEmergency(record("PATIENT_EMERGENCY_DECLARED", "emergency-declared-" + episode,
+                "{\"patientId\":\"%s\",\"wardId\":null,\"declaredAt\":\"%s\"}".formatted(patient, at)));
+    }
+
+    @Test
+    void afterADelayTheFamilyIsOnlyToldOfAnEmergencyThatIsStillActive() throws Exception {
+        declaredAt("2026-01-01T10:04:30Z"); // fresh: goes out without asking
+        verifyNoInteractions(emergencies);
+        verify(notifications).send(any(), any(), any(), any(), any());
+
+        when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(true).setActive(true).build());
+        declaredAt(AT);
+        verify(notifications).send(any(), any(), any(), any(), any());
+
+        for (boolean found : new boolean[]{true, false}) {
+            when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(found).build());
+            declaredAt(AT);
+            verify(notifications, never()).send(any(), any(), any(), any(), any());
+            verify(notifications).recordFailure(eq("emergency-declared-" + episode), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient));
+        }
+
+        when(emergencies.get(episode)).thenThrow(io.grpc.Status.UNAVAILABLE.asRuntimeException());
+        assertThatThrownBy(() -> declaredAt(AT)).isInstanceOf(FamilyMessageException.class); // retried, then listed as FAILED
+        verify(notifications, never()).send(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void anOldEventThatNamesNoEmergencyIsRecordedAndNotSent() throws Exception {
+        consumer.messageFamilyOfEmergency(record("PATIENT_EMERGENCY_DECLARED", "something-else",
+                "{\"patientId\":\"%s\",\"wardId\":null,\"declaredAt\":\"%s\"}".formatted(patient, AT)));
+        verify(notifications, never()).send(any(), any(), any(), any(), any());
+        verify(notifications).recordFailure(eq("something-else"), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient));
+        verifyNoInteractions(emergencies);
+    }
+
     @Test
     void theWardsAlertNeverWaitsForTheFamilysMessage() throws Exception {
-        var event = record("PATIENT_EMERGENCY_DECLARED", "emergency-declared-1", "{\"patientId\":\"%s\",\"wardId\":null}".formatted(patient));
+        var event = record("PATIENT_EMERGENCY_DECLARED", "emergency-declared-1", "{\"patientId\":\"%s\",\"wardId\":null,\"declaredAt\":\"2026-01-01T10:04:30Z\"}".formatted(patient));
         when(kin.getPrimaryNextOfKin(patient)).thenThrow(new IllegalStateException("patient-service down"));
         consumer.handleEmergencyDeclared(event);
         verify(alerts).raiseEmergencyAlert(any(), eq("emergency-declared-1"));

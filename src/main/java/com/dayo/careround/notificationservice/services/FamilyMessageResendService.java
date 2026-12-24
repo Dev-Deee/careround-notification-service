@@ -25,7 +25,6 @@ import java.util.function.Supplier;
 public class FamilyMessageResendService {
 
     private static final String EMERGENCY = "PATIENT_EMERGENCY_DECLARED";
-    private static final String EMERGENCY_KEY = "emergency-declared-";
     private static final Set<String> RESENDABLE = Set.of(EMERGENCY, "PATIENT_REVIEW_COMPLETED");
 
     private final SentNotificationRepository sentNotifications;
@@ -66,13 +65,7 @@ public class FamilyMessageResendService {
 
     // The text says "contact the ward immediately". A later emergency of the same patient has its own message.
     private void requireActive(String key) {
-        UUID episode;
-        try {
-            if (!key.startsWith(EMERGENCY_KEY)) throw new IllegalArgumentException();
-            episode = UUID.fromString(key.substring(EMERGENCY_KEY.length()));
-        } catch (IllegalArgumentException e) {
-            throw unknownEmergency();
-        }
+        UUID episode = EmergencyStatusClient.episodeOf(key).orElseThrow(FamilyMessageResendService::unknownEmergency);
         EmergencyStatusResponse status = ask("round-service", () -> emergencyStatusClient.get(episode));
         if (!status.getFound()) throw unknownEmergency();
         if (!status.getActive()) {

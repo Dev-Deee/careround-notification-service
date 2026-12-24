@@ -230,6 +230,11 @@ Items also carry `patientId`, `resentAt` and `resentBy`; `failureReason` stays a
 
 **Every family message that is given up on, for any reason, is saved as FAILED with its cause.** While the database is away the
 event is tried again until that record can be saved.
+An emergency message more than a minute old when it is read (after an outage) goes out only if round-service still shows the
+emergency as active; otherwise it is saved as FAILED.
+
+**Deployment order (11a): patient-service on every instance, then round-service, then this service.** A patient-service from
+before 11a does not say whether a contact is verified; such answers are treated as not verified, so nothing is sent.
 
 `POST /api/v1/admin/notifications/{id}/resend` (any ADMIN) sends a FAILED family message now, to the contact who is verified
 now → 204. It is refused with 409 and a `code`: `EMERGENCY_OVER` (round-service is asked just before sending),
