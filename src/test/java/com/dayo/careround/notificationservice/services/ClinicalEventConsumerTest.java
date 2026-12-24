@@ -146,7 +146,9 @@ class ClinicalEventConsumerTest {
         assertThat(asksRoundService("null", "null", writtenOld)).isTrue();
         assertThat(asksRoundService("null", "null", -1)).isTrue();
         assertThat(asksRoundService(fresh, fresh, -1)).isFalse();
-        assertThat(asksRoundService(ahead, ahead, writtenOld)).isTrue(); // a clock an hour ahead
+        assertThat(asksRoundService(ahead, ahead, writtenOld)).isTrue();
+        assertThat(asksRoundService(ahead, ahead, Instant.parse("2026-01-01T11:00:00Z").toEpochMilli())).isTrue(); // round-service's clock an hour ahead
+        assertThat(asksRoundService("\"2026-01-01T10:05:01Z\"", "null", -1)).isFalse(); // a second ahead is normal
         assertThat(asksRoundService("\"2026-01-01T10:04:00Z\"", "null", writtenNow)).isTrue(); // exactly a minute
     }
 

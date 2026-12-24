@@ -95,7 +95,7 @@ public class ClinicalEventConsumer {
         });
     }
 
-    // The earlier of the event's own time and the time it was written to Kafka: a clock that runs ahead must not make an old event look new.
+    // The earlier of the event's own time and the time it was written to Kafka: it may have waited in the outbox or been written late.
     private static Instant declaredAt(PatientEmergencyDeclaredEvent event, ConsumerRecord<String, String> record) {
         Instant declared = event.occurredAt() != null ? event.occurredAt() : event.declaredAt();
         Instant written = Instant.ofEpochMilli(record.timestamp()); // -1 when unknown
@@ -104,7 +104,9 @@ public class ClinicalEventConsumer {
 
     // After an outage of the database or Kafka the event can be hours old. A fresh one goes out without asking.
     private boolean tooLate(Instant declared, String key) {
-        if (declared.isAfter(clock.instant().minus(FRESH))) return false;
+        Instant now = clock.instant();
+        // A time still to come means round-service's clock runs ahead: then the age says nothing, so ask.
+        if (declared.isAfter(now.minus(FRESH)) && declared.isBefore(now.plusSeconds(5))) return false;
         return !EmergencyStatusClient.episodeOf(key).map(episode -> emergencyStatusClient.get(episode).getActive()).orElse(false);
     }
 
