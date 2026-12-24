@@ -24,6 +24,7 @@ message NextOfKinResponse {
   string email = 5;
   string language_preference = 6;
   string reason = 7; // when found is false: NONE_RECORDED | NONE_VERIFIED (11a, additive)
+  bool verified = 8; // true whenever found is; a patient-service from before 11a never sets it (additive)
 }
 
 message NextOfKinVerificationRequest {

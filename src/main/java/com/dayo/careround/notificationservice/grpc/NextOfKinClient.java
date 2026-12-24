@@ -40,7 +40,7 @@ public class NextOfKinClient {
                 .setPatientId(patientId.toString())
                 .build();
         try {
-            return Optional.of(patientStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS).getPrimaryNextOfKin(request));
+            return Optional.of(onlyVerified(patientStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS).getPrimaryNextOfKin(request)));
         } catch (StatusRuntimeException e) {
             if (e.getStatus().getCode() == Status.Code.NOT_FOUND) {
                 return Optional.empty();
@@ -51,5 +51,10 @@ public class NextOfKinClient {
             }
             throw e;
         }
+    }
+
+    // A patient-service from before 11a returns the first contact, verified or not, and does not say so.
+    private static NextOfKinResponse onlyVerified(NextOfKinResponse kin) {
+        return kin.getFound() && !kin.getVerified() ? NextOfKinResponse.newBuilder().setReason("NONE_VERIFIED").build() : kin;
     }
 }
