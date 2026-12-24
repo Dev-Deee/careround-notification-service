@@ -32,11 +32,13 @@ class KafkaErrorHandlingConfigTest {
 
     // Attempts until the record is given up on, or 50.
     private boolean failing; // the dead-letter topic refuses
+    private Error broken; // the dead-letter code itself fails
     private final GivenUpEvents givenUp = mock(GivenUpEvents.class);
 
     private int attempts(String topic, RuntimeException cause) {
         when(kafka.send(any(org.apache.kafka.clients.producer.ProducerRecord.class))).thenReturn(failing
                 ? CompletableFuture.failedFuture(new org.apache.kafka.common.errors.RecordTooLargeException()) : CompletableFuture.completedFuture(null));
+        if (broken != null) when(kafka.send(any(org.apache.kafka.clients.producer.ProducerRecord.class))).thenThrow(broken);
         DefaultErrorHandler handler = KafkaErrorHandlingConfig.handler(kafka, new BackOffHandler() {
             @Override
             public void onNextBackOff(MessageListenerContainer c, Exception e, long wait) {
@@ -103,6 +105,13 @@ class KafkaErrorHandlingConfigTest {
         assertThat(attempts("PATIENT_EMERGENCY_DECLARED", new IllegalStateException())).isEqualTo(5);
         when(givenUp.record(any(), any())).thenReturn(false);
         assertThat(attempts("PATIENT_EMERGENCY_DECLARED", new IllegalStateException())).isEqualTo(50);
+    }
+
+    @Test
+    void anErrorInTheDeadLetterCodeDoesNotHoldUpWhatTheAdminsHave() {
+        broken = new NoClassDefFoundError("x");
+        when(givenUp.record(any(), any())).thenReturn(true);
+        assertThat(attempts("PATIENT_EMERGENCY_DECLARED", new IllegalStateException())).isEqualTo(5);
     }
 
     @Test

@@ -44,7 +44,7 @@ public class KafkaErrorHandlingConfig {
                 boolean saved = givenUp.record(record, e);
                 try {
                     deadLetters.accept(record, e);
-                } catch (RuntimeException refused) {
+                } catch (RuntimeException | Error refused) {
                     if (!saved) throw refused;
                     // The admins have it. Starting over would hold up the emergencies behind it.
                     log.error("{} {} is recorded for the admins but could not be written to the dead letters: {}", record.topic(), record.key(), refused.toString());

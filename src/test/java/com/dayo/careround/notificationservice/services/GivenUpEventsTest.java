@@ -98,6 +98,9 @@ class GivenUpEventsTest {
         when(failed.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("row"));
         giveUp("PATIENT_EMERGENCY_DECLARED", null, event(), new IllegalStateException());
         verify(publisher).publish(any());
+        doThrow(new NoClassDefFoundError()).when(failed).saveAndFlush(any());
+        giveUp("PATIENT_EMERGENCY_DECLARED", null, event(), new IllegalStateException());
+        verify(publisher, times(2)).publish(any());
         doThrow(new NoClassDefFoundError()).when(notifications).recordFailure(any(), any(), any(), any(), any(), any());
         giveUp("PATIENT_REVIEW_COMPLETED", null, event(), new IllegalStateException());
         assertThat(output).contains("NoClassDefFoundError");

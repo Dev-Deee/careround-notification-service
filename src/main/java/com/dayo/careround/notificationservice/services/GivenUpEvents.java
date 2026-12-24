@@ -69,7 +69,7 @@ public class GivenUpEvents {
                 DECLARED.equals(topic) ? "The ward may NOT have been alerted" : "The alert may still be escalating");
         try {
             save(topic, key, cause, patientId, wardId);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             if (DatabaseOutage.causes(e)) throw e; // it all starts over: announced then
             announce(topic, key, patientId, wardId); // now the only thing the admins get
             throw e;
