@@ -69,6 +69,17 @@ class EscalationServiceTest {
         assertThat(m.toString()).doesNotContain("needs an admin");
     }
 
+    // Admin screens ring for an emergency only, and must not have to read that out of the reason.
+    @Test
+    void theListSaysWhatEachAlertIsAbout() {
+        Alert a = h.wardAlert();
+        assertThat(escalate(EscalationTargetType.ALERT, a.getPublicId(), charge).alertType()).isEqualTo(a.getType());
+        assertThat(escalate(EscalationTargetType.TASK, UUID.randomUUID(), charge).alertType()).isNull();
+        when(h.escalations.findAll(any(Specification.class), any(Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(h.escalationRows));
+        when(h.alerts.findByPublicIdIn(java.util.List.of(a.getPublicId()))).thenReturn(java.util.List.of(a));
+        assertThat(service.list(null, null, null, null, admin).items()).extracting(EscalationResponse::alertType).containsExactly(a.getType(), null);
+    }
+
     @Test
     void aNursesTaskAndRoundAreStoredWithoutALookup() {
         UUID task = UUID.randomUUID(), round = UUID.randomUUID();

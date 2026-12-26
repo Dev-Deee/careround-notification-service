@@ -30,7 +30,7 @@ class ListenerErrorsTest {
     void noListenerLetsAnErrorOut() throws Exception {
         Object clinical = new ClinicalEventConsumer(mock(NextOfKinClient.class), mock(NotificationService.class), mock(AlertService.class),
                 mock(FamilyMessages.class), mock(HandledEventService.class), broken,
-                mock(com.dayo.careround.notificationservice.grpc.EmergencyStatusClient.class));
+                mock(com.dayo.careround.notificationservice.grpc.EmergencyStatusClient.class), mock(com.dayo.careround.notificationservice.grpc.PatientWardClient.class));
         Object users = new UserEventConsumer(mock(ActivationTokenClient.class), mock(NotificationService.class), broken);
         int listeners = 0;
         for (Object consumer : new Object[]{clinical, users}) {

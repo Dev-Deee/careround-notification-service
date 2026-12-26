@@ -45,6 +45,10 @@ public class SentNotification {
     @Column
     private UUID patientId;
 
+    // The ward to ask about it. Null when it is not known.
+    @Column
+    private UUID wardId;
+
     // Set when an admin resent it; failureReason then still says why it failed at first.
     @Column
     private Instant resentAt;

@@ -82,7 +82,14 @@ public class AlertGroup {
         return originals().stream().filter(a -> a.getEscalationStoppedAt() != null || a.getAcknowledgedAt() != null).findFirst();
     }
 
+    // Nobody of the ward has answered: only an administrator, who is phoning them.
+    public boolean onlyAdminAnswered() {
+        return alerts.stream().allMatch(a -> a.getAcknowledgedAt() == null)
+                && originals().stream().anyMatch(a -> a.getAdminAnsweredAt() != null);
+    }
+
+    // One taken back unanswered, because charge had moved on, no longer reaches them.
     public boolean hasRecipient(UUID userId) {
-        return alerts.stream().anyMatch(a -> userId.equals(a.getTargetUserId()));
+        return alerts.stream().anyMatch(a -> userId.equals(a.getTargetUserId()) && (a.getResolvedAt() == null || a.getAcknowledgedAt() != null));
     }
 }

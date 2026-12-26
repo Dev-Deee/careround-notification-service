@@ -74,12 +74,12 @@ public class NotificationService {
     // Records a notification that could not be sent so it is visible to admins (and not silently dropped).
     public void recordFailure(String idempotencyKey, NotificationChannel channel, String recipient,
                               String eventType, String reason) {
-        recordFailure(idempotencyKey, channel, recipient, eventType, reason, null);
+        recordFailure(idempotencyKey, channel, recipient, eventType, reason, null, null);
     }
 
     // With the patient, a family message can be resent later.
     public void recordFailure(String idempotencyKey, NotificationChannel channel, String recipient,
-                              String eventType, String reason, UUID patientId) {
+                              String eventType, String reason, UUID patientId, UUID wardId) {
         if (sentNotificationRepository.existsByIdempotencyKey(idempotencyKey)) {
             log.info("Notification with key {} already recorded — skipping duplicate", idempotencyKey);
             return;
@@ -89,6 +89,7 @@ public class NotificationService {
             SentNotification failed = newRecord(idempotencyKey, channel, recipient, eventType, NotificationStatus.FAILED);
             failed.setFailureReason(reason);
             failed.setPatientId(patientId);
+            failed.setWardId(wardId);
             sentNotificationRepository.saveAndFlush(failed);
         } catch (DataIntegrityViolationException e) {
             if (!sentNotificationRepository.existsByIdempotencyKey(idempotencyKey)) {

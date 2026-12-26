@@ -17,6 +17,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -28,8 +29,9 @@ class ClinicalEventConsumerTest {
     private final NextOfKinClient kin = mock(NextOfKinClient.class);
     private final NotificationService notifications = mock(NotificationService.class);
     private final EmergencyStatusClient emergencies = mock(EmergencyStatusClient.class);
+    private final com.dayo.careround.notificationservice.grpc.PatientWardClient wards = mock(com.dayo.careround.notificationservice.grpc.PatientWardClient.class);
     private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(kin,
-            notifications, alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper(), emergencies);
+            notifications, alerts, mock(FamilyMessages.class), handled, new JacksonConfig().objectMapper(), emergencies, wards);
     private final UUID patient = UUID.randomUUID(), task = UUID.randomUUID(), actor = UUID.randomUUID();
     private static final String AT = "2026-01-01T10:00:00Z";
 
@@ -111,7 +113,7 @@ class ClinicalEventConsumerTest {
             when(emergencies.get(episode)).thenReturn(EmergencyStatusResponse.newBuilder().setFound(found).build());
             declaredAt(AT);
             verify(notifications, never()).send(any(), any(), any(), any(), any());
-            verify(notifications).recordFailure(eq("emergency-declared-" + episode), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient));
+            verify(notifications).recordFailure(eq("emergency-declared-" + episode), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient), any());
         }
 
         when(emergencies.get(episode)).thenThrow(io.grpc.Status.UNAVAILABLE.asRuntimeException());
@@ -125,7 +127,7 @@ class ClinicalEventConsumerTest {
         for (Instant at : new Instant[]{Instant.now(), Instant.now().minusSeconds(3), Instant.now().plusSeconds(3600), Instant.parse(AT)}) {
             declaredAt(at.toString());
             verify(notifications, never()).send(any(), any(), any(), any(), any());
-            verify(notifications).recordFailure(eq("emergency-declared-" + episode), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient));
+            verify(notifications).recordFailure(eq("emergency-declared-" + episode), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient), any());
         }
     }
 
@@ -134,7 +136,7 @@ class ClinicalEventConsumerTest {
         when(notifications.isRecorded("emergency-declared-" + episode)).thenReturn(true);
         declaredAt(AT);
         verifyNoInteractions(emergencies);
-        verify(notifications, never()).recordFailure(any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).recordFailure(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -150,7 +152,7 @@ class ClinicalEventConsumerTest {
         consumer.messageFamilyOfEmergency(record("PATIENT_EMERGENCY_DECLARED", "something-else",
                 "{\"patientId\":\"%s\",\"wardId\":null,\"declaredAt\":\"%s\"}".formatted(patient, AT)));
         verify(notifications, never()).send(any(), any(), any(), any(), any());
-        verify(notifications).recordFailure(eq("something-else"), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient));
+        verify(notifications).recordFailure(eq("something-else"), any(), eq(""), any(), org.mockito.ArgumentMatchers.contains("not show the emergency as active"), eq(patient), any());
         verifyNoInteractions(emergencies);
     }
 
@@ -183,5 +185,14 @@ class ClinicalEventConsumerTest {
                 .filter(l -> l != null && l.groupId().equals(ward.groupId()));
         assertThat(sameGroup).hasSize(1);
         assertThat(ward.properties()).containsExactlyInAnyOrder("session.timeout.ms=10000", "heartbeat.interval.ms=3000");
+    }
+
+    @Test
+    void aRefusedMedicineIsToldToItsDoctorOnly() throws Exception {
+        consumer.handleMedicationNotGiven(record("MEDICATION_NOT_GIVEN", "medication-not-given-1",
+                "{\"taskPublicId\":\"%s\",\"patientId\":\"%s\",\"wardId\":null,\"prescribedBy\":\"%s\",\"outcome\":\"REFUSED\",\"refusalKind\":\"UNSAFE\",\"actor\":\"%s\",\"occurredAt\":\"%s\"}"
+                        .formatted(task, patient, actor, UUID.randomUUID(), AT)));
+        verify(alerts).raiseMedicationNotGiven(argThat(e -> actor.equals(e.prescribedBy()) && task.equals(e.taskPublicId())), eq("medication-not-given-1"));
+        verifyNoInteractions(kin, notifications);
     }
 }

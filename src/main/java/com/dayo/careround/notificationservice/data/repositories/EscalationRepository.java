@@ -25,4 +25,6 @@ public interface EscalationRepository extends JpaRepository<Escalation, UUID>, J
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from Escalation e where e.publicId = :publicId")
     Optional<Escalation> findByPublicIdForUpdate(@Param("publicId") UUID publicId);
+
+    Optional<Escalation> findFirstBySourceEventAndAutomaticTrue(String sourceEvent);
 }

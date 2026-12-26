@@ -30,7 +30,7 @@ class NextOfKinNotificationTest {
     private final NotificationService notifications = mock(NotificationService.class);
     private final ClinicalEventConsumer consumer = new ClinicalEventConsumer(kin, notifications, mock(AlertService.class), new FamilyMessages(templates),
             mock(HandledEventService.class), new ObjectMapper().registerModule(new JavaTimeModule())
-            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false), mock(com.dayo.careround.notificationservice.grpc.EmergencyStatusClient.class));
+            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false), mock(com.dayo.careround.notificationservice.grpc.EmergencyStatusClient.class), mock(com.dayo.careround.notificationservice.grpc.PatientWardClient.class));
     private final UUID id = UUID.randomUUID();
 
     private ConsumerRecord<String, String> verification() {
@@ -50,7 +50,7 @@ class NextOfKinNotificationTest {
     void aCodeThatIsNoLongerValidIsRecordedNotSent() throws Exception {
         when(kin.getVerification(id)).thenReturn(NextOfKinVerificationResponse.getDefaultInstance());
         consumer.handleNokVerificationRequested(verification());
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), any(), contains("expired"));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), any(), contains("expired"), any(), any());
         verify(notifications, never()).sendSecret(any(), any(), any(), any(), any());
     }
 
@@ -65,7 +65,7 @@ class NextOfKinNotificationTest {
         UUID patient = UUID.randomUUID();
         when(kin.getPrimaryNextOfKin(patient)).thenReturn(Optional.of(NextOfKinResponse.newBuilder().setReason("NONE_VERIFIED").build()));
         consumer.handleReviewCompleted(new ConsumerRecord<>("PATIENT_REVIEW_COMPLETED", 0, 0, "k", "{\"patientId\":\"" + patient + "\"}"));
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), contains("not verified"), eq(patient));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), contains("not verified"), eq(patient), any());
         verify(notifications, never()).send(any(), any(), any(), any(), any());
     }
 
@@ -104,6 +104,6 @@ class NextOfKinNotificationTest {
         UUID patient = UUID.randomUUID();
         when(kin.getPrimaryNextOfKin(patient)).thenReturn(Optional.empty());
         consumer.handleReviewCompleted(new ConsumerRecord<>("PATIENT_REVIEW_COMPLETED", 0, 0, "k", "{\"patientId\":\"" + patient + "\"}"));
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), contains("not known"), eq(patient));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), contains("not known"), eq(patient), any());
     }
 }

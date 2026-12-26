@@ -27,7 +27,7 @@ class AlertAcknowledgeTest {
     private final AlertRepository alerts = mock(AlertRepository.class);
     private final AlertPublisher publisher = mock(AlertPublisher.class);
     private final EscalationLadder ladder = mock(EscalationLadder.class);
-    private final AlertQueryService service = new AlertQueryService(alerts, publisher, new AlertGroups(alerts), ladder);
+    private final AlertQueryService service = new AlertQueryService(alerts, publisher, new AlertGroups(alerts), ladder, mock(com.dayo.careround.notificationservice.data.repositories.EscalationRepository.class));
     private final UUID ward = UUID.randomUUID(), doctor = UUID.randomUUID();
 
     private Alert targeted(Boolean requiresAck) {

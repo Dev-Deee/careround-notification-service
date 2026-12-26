@@ -27,12 +27,16 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.dayo.careround.notificationservice.data.models.enums.AlertType;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 // FR-8.5 / FR-12.2: manual escalation to the admins, the escalation list, and resolving. The charge-nurse check is made
 // before any transaction, so no connection is held while ward-service answers.
@@ -110,7 +114,11 @@ public class EscalationService {
         var pageable = PageRequest.of(page == null ? 0 : Math.max(page, 0),
                 size == null ? DEFAULT_SIZE : Math.min(Math.max(size, 1), MAX_SIZE),
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
-        return PageResponse.of(escalationRepository.findAll(spec, pageable), EscalationService::toResponse);
+        var found = escalationRepository.findAll(spec, pageable);
+        List<UUID> alertIds = found.getContent().stream().map(Escalation::getAlertPublicId).filter(Objects::nonNull).distinct().toList();
+        Map<UUID, AlertType> types = alertIds.isEmpty() ? Map.of() : alertRepository.findByPublicIdIn(alertIds).stream()
+                .collect(Collectors.toMap(Alert::getPublicId, Alert::getType));
+        return PageResponse.of(found, e -> toResponse(e, e.getAlertPublicId() == null ? null : types.get(e.getAlertPublicId())));
     }
 
     // Idempotent: a repeat (or an escalation already closed by an acknowledgement) returns the original resolution.
@@ -139,10 +147,15 @@ public class EscalationService {
         }
     }
 
-    static EscalationResponse toResponse(Escalation e) {
+    private EscalationResponse toResponse(Escalation e) {
+        return toResponse(e, e.getAlertPublicId() == null ? null
+                : alertRepository.findByPublicId(e.getAlertPublicId()).map(Alert::getType).orElse(null));
+    }
+
+    private static EscalationResponse toResponse(Escalation e, AlertType alertType) {
         return new EscalationResponse(e.getPublicId(), e.getTargetType(), e.getTargetId(), e.getWardId(), e.getLevel(),
                 Escalation.SYSTEM.equals(e.getRaisedBy()) ? null : e.getRaisedBy(), Boolean.TRUE.equals(e.getAutomatic()),
                 e.getReason(), e.getStatus(), e.getCreatedAt(), e.getResolvedBy(), e.getResolvedAt(),
-                Boolean.TRUE.equals(e.getResolvedAutomatically()), e.getResolutionNote());
+                Boolean.TRUE.equals(e.getResolvedAutomatically()), e.getResolutionNote(), alertType);
     }
 }

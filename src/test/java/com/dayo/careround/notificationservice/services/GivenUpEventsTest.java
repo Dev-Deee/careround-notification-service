@@ -46,11 +46,11 @@ class GivenUpEventsTest {
     @Test
     void aFamilyMessageIsSavedAsFailedWithItsCauseAndPatient() {
         giveUp("PATIENT_EMERGENCY_DECLARED", GivenUpEvents.FAMILY_GROUP, event(), new FamilyMessageException(Status.UNAVAILABLE.asRuntimeException()));
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_EMERGENCY_DECLARED"), contains("UNAVAILABLE"), eq(patient));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_EMERGENCY_DECLARED"), contains("UNAVAILABLE"), eq(patient), any());
         giveUp("PATIENT_REVIEW_COMPLETED", "notification-service-group", event(), new NullPointerException("secret"));
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), eq("a programming error (NullPointerException)"), eq(patient));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), eq("a programming error (NullPointerException)"), eq(patient), any());
         giveUp("PATIENT_REVIEW_COMPLETED", "notification-service-group", "{broken", new JsonParseException(null, "quotes the event"));
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), eq("the event is unusable (JsonParseException)"), isNull());
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), eq("PATIENT_REVIEW_COMPLETED"), eq("the event is unusable (JsonParseException)"), isNull(), isNull());
         verifyNoInteractions(failed, publisher);
     }
 
@@ -78,11 +78,11 @@ class GivenUpEventsTest {
 
     @Test
     void whileTheDatabaseIsAwayItIsNotGivenUpOnButARowItRefusesDoesNotBlock(CapturedOutput output) {
-        doThrow(new DataAccessResourceFailureException("away")).when(notifications).recordFailure(any(), any(), any(), any(), any(), any());
+        doThrow(new DataAccessResourceFailureException("away")).when(notifications).recordFailure(any(), any(), any(), any(), any(), any(), any());
         assertThatThrownBy(() -> giveUp("PATIENT_REVIEW_COMPLETED", null, event(), new IllegalStateException())).isInstanceOf(DataAccessResourceFailureException.class);
         when(failed.existsBySourceEventId(any())).thenThrow(new DataAccessResourceFailureException("away"));
         assertThatThrownBy(() -> giveUp("PATIENT_EMERGENCY_DECLARED", null, event(), new IllegalStateException())).isInstanceOf(DataAccessResourceFailureException.class);
-        doThrow(new DataIntegrityViolationException("row")).when(notifications).recordFailure(any(), any(), any(), any(), any(), any());
+        doThrow(new DataIntegrityViolationException("row")).when(notifications).recordFailure(any(), any(), any(), any(), any(), any(), any());
         giveUp("PATIENT_REVIEW_COMPLETED", null, event(), new IllegalStateException());
         assertThat(output).contains("could NOT be saved");
     }
@@ -119,7 +119,7 @@ class GivenUpEventsTest {
         doThrow(new NoClassDefFoundError()).when(failed).saveAndFlush(any());
         giveUp("PATIENT_EMERGENCY_DECLARED", null, event(), new IllegalStateException());
         verify(publisher, times(2)).publish(any());
-        doThrow(new NoClassDefFoundError()).when(notifications).recordFailure(any(), any(), any(), any(), any(), any());
+        doThrow(new NoClassDefFoundError()).when(notifications).recordFailure(any(), any(), any(), any(), any(), any(), any());
         giveUp("PATIENT_REVIEW_COMPLETED", null, event(), new IllegalStateException());
         assertThat(output).contains("NoClassDefFoundError");
     }

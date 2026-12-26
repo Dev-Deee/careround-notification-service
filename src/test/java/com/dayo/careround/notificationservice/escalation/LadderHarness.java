@@ -91,7 +91,8 @@ class LadderHarness {
     final AlertGroups groups = new AlertGroups(alerts);
     final EscalationLadder ladder = new EscalationLadder(alerts, groups, escalations, charge, publisher, timer, tx, properties, clock);
     final HandledEventService handled = new HandledEventService(handledEvents, alerts, groups, ladder, tx, clock);
-    final AlertQueryService query = new AlertQueryService(alerts, publisher, groups, ladder);
+    final AlertQueryService query = new AlertQueryService(alerts, publisher, groups, ladder, escalations);
+    final ChargeAlertHandover handover = new ChargeAlertHandover(alerts, groups, charge, publisher, tx, clock);
     final EscalationWorker worker = new EscalationWorker(queue, ladder, timer, properties, clock);
 
     final UUID ward = UUID.randomUUID(), chargeNurse = UUID.randomUUID(), doctor = UUID.randomUUID(), nurse = UUID.randomUUID(), task = UUID.randomUUID(),
@@ -120,6 +121,11 @@ class LadderHarness {
         when(alerts.existsBySourceEventId(any())).thenAnswer(i -> bySource(i.getArgument(0)).isPresent());
         when(alerts.save(any())).thenAnswer(i -> store(i.getArgument(0)));
         when(alerts.saveAndFlush(any())).thenAnswer(i -> store(i.getArgument(0)));
+        when(alerts.findOpenChargeNurseAlerts(any())).thenAnswer(i -> alertRows.values().stream()
+                .filter(a -> a.getTargetUserId() != null && a.getWardId() != null && a.getAcknowledgedAt() == null && a.getResolvedAt() == null
+                        && !a.getCreatedAt().isBefore(i.getArgument(0)) && (a.getEscalatedFrom() != null || a.getSourceEventId().endsWith(":charge"))).toList());
+        when(escalations.findFirstBySourceEventAndAutomaticTrue(any())).thenAnswer(i -> escalationRows.stream()
+                .filter(e -> Boolean.TRUE.equals(e.getAutomatic()) && i.getArgument(0).equals(e.getSourceEvent())).findFirst());
         // The same conditions as the JPQL, including the cutoff.
         when(alerts.findOpenLadders(any())).thenAnswer(i -> alertRows.values().stream().filter(EscalationLadder::isOpen)
                 .filter(a -> inGuard(a, i.getArgument(0))).sorted(Comparator.comparing(Alert::getCreatedAt)).toList());
