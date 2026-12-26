@@ -105,6 +105,11 @@ public class EscalationLadder {
         stop(group, StopReason.ACKNOWLEDGED, actorId, actorRole);
     }
 
+    /** An administrator answered an emergency: nobody further is told, but the ward's alert stays open. */
+    public void onAdminAnswered(AlertGroup group, UUID adminId) {
+        stop(group, StopReason.ADMIN_ANSWERED, adminId, "ADMIN");
+    }
+
     /**
      * What the event was about has been dealt with. Stops the ladder and announces ALERT_RESOLVED for each of the
      * event's alerts, once, whatever level it had reached and whether or not it was acknowledged.

@@ -1,5 +1,7 @@
 package com.dayo.careround.notificationservice.services;
 
+import com.dayo.careround.notificationservice.grpc.PatientWardClient;
+import com.dayo.careround.notificationservice.dto.event.MedicationNotGivenEvent;
 import com.dayo.careround.patientservice.grpc.NextOfKinVerificationResponse;
 import com.dayo.careround.notificationservice.dto.event.NokVerificationRequestedEvent;
 import com.dayo.careround.notificationservice.dto.event.MedicationAdministeredEvent;
@@ -43,12 +45,13 @@ public class ClinicalEventConsumer {
     private final HandledEventService handledEventService;
     private final ObjectMapper objectMapper;
     private final EmergencyStatusClient emergencyStatusClient;
+    private final PatientWardClient patientWardClient;
 
     @KafkaListener(topics = "PATIENT_REVIEW_COMPLETED", groupId = "notification-service-group")
     public void handleReviewCompleted(ConsumerRecord<String, String> record) throws JsonProcessingException {
         ListenerErrors.asExceptions(() -> {
             PatientReviewCompletedEvent event = objectMapper.readValue(record.value(), PatientReviewCompletedEvent.class);
-            notifyNextOfKin(event.patientId(), IdempotencyKeys.fromRecord(record), "PATIENT_REVIEW_COMPLETED");
+            notifyNextOfKin(event.patientId(), event.wardId(), IdempotencyKeys.fromRecord(record), "PATIENT_REVIEW_COMPLETED");
         });
     }
 
@@ -79,10 +82,10 @@ public class ClinicalEventConsumer {
                 if (!stillActive(key)) {
                     log.warn("Family of patient {} not told of emergency {}: round-service does not show it as active any more", event.patientId(), key);
                     notificationService.recordFailure(key, NotificationChannel.SMS, "", "PATIENT_EMERGENCY_DECLARED",
-                            "round-service does not show the emergency as active any more", event.patientId());
+                            "round-service does not show the emergency as active any more", event.patientId(), wardOf(event.wardId(), event.patientId()));
                     return;
                 }
-                notifyNextOfKin(event.patientId(), key, "PATIENT_EMERGENCY_DECLARED");
+                notifyNextOfKin(event.patientId(), event.wardId(), key, "PATIENT_EMERGENCY_DECLARED");
             } catch (RuntimeException e) {
                 throw new FamilyMessageException(e); // retried four times like other events, not without end like the alert
             }
@@ -139,6 +142,16 @@ public class ClinicalEventConsumer {
         });
     }
 
+    @KafkaListener(topics = "MEDICATION_NOT_GIVEN", groupId = "notification-service-group")
+    public void handleMedicationNotGiven(ConsumerRecord<String, String> record) throws JsonProcessingException {
+        ListenerErrors.asExceptions(() -> {
+            MedicationNotGivenEvent event = objectMapper.readValue(record.value(), MedicationNotGivenEvent.class);
+            String key = IdempotencyKeys.fromRecord(record);
+            requirePatientId(event.patientId(), "MEDICATION_NOT_GIVEN", key);
+            alertService.raiseMedicationNotGiven(event, key);
+        });
+    }
+
     @KafkaListener(topics = "TASK_COMPLETED", groupId = "notification-service-group")
     public void handleTaskCompleted(ConsumerRecord<String, String> record) throws JsonProcessingException {
         ListenerErrors.asExceptions(() -> {
@@ -189,13 +202,13 @@ public class ClinicalEventConsumer {
         });
     }
 
-    private void notifyNextOfKin(UUID patientId, String idempotencyKey, String eventType) {
+    private void notifyNextOfKin(UUID patientId, UUID wardId, String idempotencyKey, String eventType) {
         requirePatientId(patientId, eventType, idempotencyKey);
 
         Optional<NextOfKinResponse> lookup = nextOfKinClient.getPrimaryNextOfKin(patientId);
         if (lookup.isEmpty()) {
             log.warn("Patient {} is unknown to patient-service — cannot send {} notification", patientId, eventType);
-            notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType, "the patient is not known to patient-service", patientId);
+            notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType, "the patient is not known to patient-service", patientId, wardId);
             return;
         }
         NextOfKinResponse kin = lookup.get();
@@ -206,12 +219,12 @@ public class ClinicalEventConsumer {
             notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType,
                     "NONE_VERIFIED".equals(kin.getReason())
                             ? "not verified: no next of kin has verified their phone and agreed to messages"
-                            : "no next of kin recorded", patientId);
+                            : "no next of kin recorded", patientId, wardOf(wardId, patientId));
             return;
         }
 
         if (kin.getPhone().isBlank() && kin.getEmail().isBlank()) {
-            notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType, "no recipient address", patientId);
+            notificationService.recordFailure(idempotencyKey, NotificationChannel.SMS, "", eventType, "no recipient address", patientId, wardOf(wardId, patientId));
             return;
         }
         boolean hasPhone = !kin.getPhone().isBlank();
@@ -225,6 +238,11 @@ public class ClinicalEventConsumer {
                 eventType,
                 familyMessages.text(eventType, kin.getLanguagePreference())
         );
+    }
+
+    // For the admin, who has to know which ward to ask. Only looked up when a message failed.
+    private UUID wardOf(UUID wardId, UUID patientId) {
+        return wardId != null ? wardId : patientWardClient.findWardId(patientId).orElse(null);
     }
 
     private static void requirePatientId(UUID patientId, String eventType, String idempotencyKey) {

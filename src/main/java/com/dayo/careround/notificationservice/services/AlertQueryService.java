@@ -1,5 +1,10 @@
 package com.dayo.careround.notificationservice.services;
 
+import com.dayo.careround.notificationservice.grpc.EmergencyStatusClient;
+import com.dayo.careround.notificationservice.dto.response.EmergencyAlertResponse;
+import com.dayo.careround.notificationservice.data.repositories.EscalationRepository;
+import com.dayo.careround.notificationservice.data.models.enums.AlertType;
+import com.dayo.careround.notificationservice.data.models.Escalation;
 import lombok.extern.slf4j.Slf4j;
 import com.dayo.careround.notificationservice.data.models.Alert;
 import com.dayo.careround.notificationservice.data.models.enums.EscalationState;
@@ -40,6 +45,7 @@ public class AlertQueryService {
     private final AlertPublisher alertPublisher;
     private final AlertGroups alertGroups;
     private final EscalationLadder escalationLadder;
+    private final EscalationRepository escalationRepository;
 
     @Transactional(readOnly = true)
     public List<AlertResponse> getWardAlerts(UUID wardId, Instant since, boolean unacknowledgedOnly, CareRoundPrincipal caller) {
@@ -92,11 +98,15 @@ public class AlertQueryService {
         if (alert.getAcknowledgedAt() != null) {
             return AlertMapper.toResponse(alert);
         }
+        // Without a ward only administrators ever see it, so their answer has to close it as before.
+        if ("ADMIN".equals(caller.role()) && alert.getType() == AlertType.PATIENT_EMERGENCY_DECLARED && alert.getWardId() != null) {
+            return answerAsAdmin(group, alert, caller);
+        }
 
         // Postgres keeps microseconds: truncate so this response, the pushed message and every repeat agree.
         Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
         // Only the first acknowledgement of an event that had reached the admins closes it for them, under the id they know.
-        UUID closes = group.stopped().isEmpty() ? group.escalatedAlertId() : null;
+        UUID closes = group.stopped().isEmpty() || group.onlyAdminAnswered() ? group.escalatedAlertId() : null;
         markAcknowledged(alert, caller, at, closes);
         // An original and its level-1 copy are the same alert to two people: acknowledging one acknowledges the other.
         // Siblings (another recipient's alert for the same event) are not marked; only the ladder stops for them.
@@ -107,6 +117,40 @@ public class AlertQueryService {
             escalationLadder.onAcknowledged(group, caller.userId(), caller.role());
         }
         return AlertMapper.toResponse(alert);
+    }
+
+    /** Often not a care giver, and not in the room: the climb stops, but the ward goes on ringing until somebody there answers. */
+    private AlertResponse answerAsAdmin(AlertGroup group, Alert alert, CareRoundPrincipal caller) {
+        if (alert.getAdminAnsweredAt() != null) return AlertMapper.toResponse(alert);
+        Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        UUID closes = group.escalatedAlertId();
+        for (Alert a : group.all()) {
+            if (a.getAcknowledgedAt() != null) continue;
+            a.setAdminAnsweredBy(caller.userId());
+            a.setAdminAnsweredAt(at);
+            alertRepository.save(a);
+            alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_ADMIN_ANSWERED, a, at)
+                    .closing(a.getEscalatedFrom() == null ? closes : null));
+        }
+        escalationLadder.onAdminAnswered(group, caller.userId());
+        log.info("AUDIT admin {} answered emergency {}: phoning the ward", caller.userId(), alert.getSourceEventId());
+        return AlertMapper.toResponse(alert);
+    }
+
+    /** For the person who declared the emergency, whatever their ward, and for the ward itself. */
+    @Transactional(readOnly = true)
+    public EmergencyAlertResponse getEmergencyAlert(UUID episodeId, CareRoundPrincipal caller) {
+        String key = EmergencyStatusClient.keyOf(episodeId);
+        Alert alert = alertRepository.findBySourceEventId(key).orElse(null);
+        if (alert == null) {
+            return new EmergencyAlertResponse(episodeId, false, null, null, false, null, null, null, null, null, null, null);
+        }
+        if (!caller.userId().equals(alert.getRaisedBy())) requireWardAccess(alert.getWardId(), caller);
+        Instant charge = alertRepository.findBySourceEventId(key + AlertGroup.LEVEL_1_SUFFIX).map(Alert::getCreatedAt).orElse(null);
+        Instant admins = escalationRepository.findFirstBySourceEventAndAutomaticTrue(key).map(Escalation::getCreatedAt).orElse(null);
+        return new EmergencyAlertResponse(episodeId, true, alert.getPublicId(), alert.getCreatedAt(), alert.getWardId() != null,
+                alert.getAcknowledgedBy(), alert.getAcknowledgedAt(), alert.getAdminAnsweredBy(), alert.getAdminAnsweredAt(),
+                charge, admins, alert.getResolvedAt());
     }
 
     private void markAcknowledged(Alert alert, CareRoundPrincipal caller, Instant at, UUID closes) {

@@ -100,6 +100,17 @@ public class Alert {
     @Column
     private Instant resolvedAt;
 
+    // An administrator answered an emergency: they are phoning the ward. Not an acknowledgement, so it goes on ringing there.
+    @Column
+    private UUID adminAnsweredBy;
+
+    @Column
+    private Instant adminAnsweredAt;
+
+    // Who declared the emergency; they may be of another ward. Null on other alerts and older rows.
+    @Column(updatable = false)
+    private UUID raisedBy;
+
     public int levelOrZero() {
         return escalationLevel == null ? 0 : escalationLevel;
     }

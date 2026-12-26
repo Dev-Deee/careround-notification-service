@@ -126,15 +126,6 @@ class EventGroupTest {
         assertThat(h.published(AlertMessage.ALERT_ACKNOWLEDGED)).hasSize(1);
     }
 
-    @Test
-    void anAdminAcknowledgingTheWardOriginalIsRecordedOnTheTargetedCopyOnly() {
-        Alert a = h.wardAlert();
-        h.tick(90);
-        h.acknowledge(a, new CareRoundPrincipal(UUID.randomUUID(), "ADMIN", null, null));
-        assertThat(h.copyOf(a).getAcknowledgedAsAdmin()).isTrue();
-        assertThat(a.getAcknowledgedAsAdmin()).isNull();
-    }
-
     // --- one escalation per source event ---
 
     private Alert doctorAlert, chargeAlert;

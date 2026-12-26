@@ -18,5 +18,6 @@ public record AdminNotificationResponse(
         Instant sentAt,       // when the record was made
         UUID patientId,       // null on old rows, and when the event named no patient
         Instant resentAt,
-        UUID resentBy
+        UUID resentBy,
+        UUID wardId           // which ward to ask; null when it is not known
 ) {}

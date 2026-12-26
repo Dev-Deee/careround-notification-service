@@ -56,6 +56,10 @@ public record AlertMessage(
     public static final String ALERT_RESOLVED = "ALERT_RESOLVED";
     public static final String ALERT_ACKNOWLEDGED = "ALERT_ACKNOWLEDGED";
     public static final String ALERT_ESCALATED = "ALERT_ESCALATED";
+    // An administrator is phoning the ward about this emergency. The alert is still open there.
+    public static final String ALERT_ADMIN_ANSWERED = "ALERT_ADMIN_ANSWERED";
+    // To the old charge nurse only: the alert went to whoever is in charge now.
+    public static final String ALERT_REASSIGNED = "ALERT_REASSIGNED";
 
     // The message for a stored alert (raised or acknowledged), carrying its routing fields.
     public static AlertMessage of(String kind, Alert alert, Instant occurredAt) {

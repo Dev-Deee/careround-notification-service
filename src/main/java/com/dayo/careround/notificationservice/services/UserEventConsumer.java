@@ -69,7 +69,9 @@ public class UserEventConsumer {
                 return;
             }
 
-            String body = String.format("Your activation link has been renewed: %s", activationUrl);
+            String body = String.format("NEW_PASSWORD".equals(event.purpose())
+                    ? "Choose a new password for CareRound here. If you did not ask for this, tell your administrator: %s"
+                    : "Your activation link has been renewed: %s", activationUrl);
 
             notificationService.send(
                     IdempotencyKeys.fromRecord(record),

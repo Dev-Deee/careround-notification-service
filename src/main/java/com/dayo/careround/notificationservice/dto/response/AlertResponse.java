@@ -23,5 +23,7 @@ public record AlertResponse(
         UUID taskPublicId,
         Boolean acknowledgedAsAdmin,
         int escalationLevel, // 0 original, 1 charge nurse, 2 admins
-        Instant resolvedAt // when what it was about was dealt with; null while open, and for alerts only acknowledged
+        Instant resolvedAt, // when what it was about was dealt with; null while open, and for alerts only acknowledged
+        UUID adminAnsweredBy, // an administrator is phoning the ward; acknowledgedAt stays null until the ward itself answers
+        Instant adminAnsweredAt
 ) {}

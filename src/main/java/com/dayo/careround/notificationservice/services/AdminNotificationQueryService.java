@@ -45,7 +45,7 @@ public class AdminNotificationQueryService {
         return PageResponse.of(sentNotificationRepository.findAll(spec, pageable(page, size, "sentAt")), n -> new AdminNotificationResponse(
                 n.getId(), n.getIdempotencyKey(), n.getEventType(), n.getChannel(), n.getStatus(),
                 RecipientMasker.mask(n.getRecipient()), n.getFailureReason(), n.getSentAt(),
-                n.getPatientId(), n.getResentAt(), n.getResentBy()));
+                n.getPatientId(), n.getResentAt(), n.getResentBy(), n.getWardId()));
     }
 
     // Emergency events that never became an alert, newest first.
@@ -58,7 +58,7 @@ public class AdminNotificationQueryService {
 
     private Boolean raisedSince(String eventType, String eventId) {
         return switch (eventType) {
-            case "PATIENT_EMERGENCY_DECLARED", "TASK_OVERDUE" -> alertRepository.existsBySourceEventId(eventId);
+            case "PATIENT_EMERGENCY_DECLARED", "TASK_OVERDUE", "MEDICATION_NOT_GIVEN" -> alertRepository.existsBySourceEventId(eventId);
             case "MEDICATION_OVERDUE" -> alertRepository.existsBySourceEventId(eventId + AlertService.CHARGE_NURSE); // the last of its two
             default -> null;
         };

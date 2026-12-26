@@ -35,7 +35,7 @@ public class GivenUpEvents {
     public static final String FAMILY_GROUP = "notification-service-family-group";
     private static final String DECLARED = "PATIENT_EMERGENCY_DECLARED";
     private static final Set<String> FAMILY_TOPICS = Set.of("PATIENT_REVIEW_COMPLETED", "NOK_VERIFICATION_REQUESTED");
-    private static final Set<String> ALERT_TOPICS = Set.of(DECLARED, "PATIENT_EMERGENCY_RESOLVED", "MEDICATION_OVERDUE", "TASK_OVERDUE");
+    private static final Set<String> ALERT_TOPICS = Set.of(DECLARED, "PATIENT_EMERGENCY_RESOLVED", "MEDICATION_OVERDUE", "TASK_OVERDUE", "MEDICATION_NOT_GIVEN");
 
     private final NotificationService notificationService;
     private final FailedAlertRepository failedAlerts;
@@ -53,7 +53,7 @@ public class GivenUpEvents {
         UUID patientId = id(event, "patientId");
         if (patientId == null) patientId = id(event, "patientPublicId");
         try {
-            if (family) notificationService.recordFailure(key, NotificationChannel.SMS, "", record.topic(), cause, patientId);
+            if (family) notificationService.recordFailure(key, NotificationChannel.SMS, "", record.topic(), cause, patientId, id(event, "wardId"));
             else alertLost(record.topic(), key, cause, patientId, id(event, "wardId"), id(event, "taskPublicId"));
             return true;
         } catch (Throwable e) { // an Error too: it would stop the listener for good
@@ -76,7 +76,7 @@ public class GivenUpEvents {
 
     private void alertLost(String topic, String key, String cause, UUID patientId, UUID wardId, UUID task) {
         String event = topic + " " + key;
-        log.error("{}{} given up on: {}. Patient {}, ward {}. {}", topic.endsWith("_OVERDUE") ? "" : "EMERGENCY ", event, cause, patientId, wardId,
+        log.error("{}{} given up on: {}. Patient {}, ward {}. {}", topic.startsWith("PATIENT_EMERGENCY") ? "EMERGENCY " : "", event, cause, patientId, wardId,
                 "PATIENT_EMERGENCY_RESOLVED".equals(topic) ? "The alert may still be escalating" : "The ward may NOT have been alerted");
         try {
             save(topic, key, cause, patientId, wardId);
@@ -103,7 +103,7 @@ public class GivenUpEvents {
     private void announce(String topic, String key, UUID patientId, UUID wardId, UUID task) {
         if (!"PATIENT_EMERGENCY_RESOLVED".equals(topic)) {
             alertPublisher.publish(new AlertMessage(AlertMessage.SCHEMA_VERSION, AlertMessage.ALERT_ESCALATED, null, key, topic,
-                    wardId, patientId, Instant.now(), null, null, "TASK_OVERDUE".equals(topic) ? "HIGH" : "CRITICAL", false, task, 2));
+                    wardId, patientId, Instant.now(), null, null, Set.of("TASK_OVERDUE", "MEDICATION_NOT_GIVEN").contains(topic) ? "HIGH" : "CRITICAL", false, task, 2));
         }
     }
 

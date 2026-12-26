@@ -32,6 +32,10 @@ public class EmergencyStatusClient {
         }
     }
 
+    public static String keyOf(UUID episodeId) {
+        return KEY + episodeId;
+    }
+
     public EmergencyStatusResponse get(UUID episodeId) {
         return roundStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
                 .getEmergencyStatus(EmergencyStatusRequest.newBuilder().setEpisodeId(episodeId.toString()).build());

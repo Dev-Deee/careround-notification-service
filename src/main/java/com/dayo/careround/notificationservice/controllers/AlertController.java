@@ -1,5 +1,6 @@
 package com.dayo.careround.notificationservice.controllers;
 
+import com.dayo.careround.notificationservice.dto.response.EmergencyAlertResponse;
 import com.dayo.careround.notificationservice.dto.response.AlertResponse;
 import com.dayo.careround.notificationservice.security.CareRoundPrincipal;
 import com.dayo.careround.notificationservice.services.AlertQueryService;
@@ -45,6 +46,15 @@ public class AlertController {
             @RequestParam(defaultValue = "false") boolean unacknowledgedOnly,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
         return ResponseEntity.ok(alertQueryService.getMyAlerts(since, unacknowledgedOnly, principal));
+    }
+
+    // Did the emergency reach anybody, and who answered. For whoever declared it, also when covering another ward.
+    @GetMapping("/alerts/emergency/{episodeId}")
+    @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE') or hasRole('ADMIN')")
+    public ResponseEntity<EmergencyAlertResponse> getEmergencyAlert(
+            @PathVariable UUID episodeId,
+            @AuthenticationPrincipal CareRoundPrincipal principal) {
+        return ResponseEntity.ok(alertQueryService.getEmergencyAlert(episodeId, principal));
     }
 
     @GetMapping("/alerts/unresolved-ward")

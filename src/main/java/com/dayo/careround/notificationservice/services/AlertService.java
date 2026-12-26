@@ -1,5 +1,6 @@
 package com.dayo.careround.notificationservice.services;
 
+import com.dayo.careround.notificationservice.dto.event.MedicationNotGivenEvent;
 import com.dayo.careround.notificationservice.data.models.Alert;
 import com.dayo.careround.notificationservice.data.models.enums.AlertSeverity;
 import com.dayo.careround.notificationservice.data.models.enums.AlertType;
@@ -43,7 +44,12 @@ public class AlertService {
 
     // What to store and announce for one alert. targetUserId null = a ward alert.
     public record AlertSpec(String sourceEventId, AlertType type, UUID patientId, UUID wardId, UUID targetUserId,
-                            AlertSeverity severity, boolean requiresAck, UUID taskPublicId, Instant occurredAt) {}
+                            AlertSeverity severity, boolean requiresAck, UUID taskPublicId, Instant occurredAt, UUID raisedBy) {
+        AlertSpec(String sourceEventId, AlertType type, UUID patientId, UUID wardId, UUID targetUserId, AlertSeverity severity,
+                  boolean requiresAck, UUID taskPublicId, Instant occurredAt) {
+            this(sourceEventId, type, patientId, wardId, targetUserId, severity, requiresAck, taskPublicId, occurredAt, null);
+        }
+    }
 
     /**
      * Saves the emergency Alert and announces ALERT_RAISED after commit. sourceEventId is the Kafka record key,
@@ -61,7 +67,7 @@ public class AlertService {
         }
         UUID wardId = resolveWard(event.wardId(), event.patientId(), sourceEventId);
         raise(new AlertSpec(sourceEventId, AlertType.PATIENT_EMERGENCY_DECLARED, event.patientId(), wardId, null,
-                AlertSeverity.CRITICAL, true, null, occurredAt(event.occurredAt(), event.declaredAt())));
+                AlertSeverity.CRITICAL, true, null, occurredAt(event.occurredAt(), event.declaredAt()), event.declaredBy()));
     }
 
     // The ward-wide announcement (no alert id). Publishing it twice is harmless for clients. The ladder is stopped, and
@@ -144,6 +150,20 @@ public class AlertService {
                 AlertSeverity.INFO, false, event.careTaskPublicId(), occurredAt(event.occurredAt(), null)));
     }
 
+    // To the prescriber, in the app only: their order was refused, or stopped by someone else. It stays on their list until
+    // they have seen it, but nobody else is told, so it does not climb.
+    public void raiseMedicationNotGiven(MedicationNotGivenEvent event, String recordKey) {
+        if (event.prescribedBy() == null) {
+            throw new IllegalArgumentException("MEDICATION_NOT_GIVEN event " + recordKey + " has no prescribedBy");
+        }
+        if (alertRepository.existsBySourceEventId(recordKey)) {
+            log.info("Alert for event {} already raised — skipping duplicate", recordKey);
+            return;
+        }
+        raise(new AlertSpec(recordKey, AlertType.MEDICATION_NOT_GIVEN, event.patientId(), resolveWard(event.wardId(), event.patientId(), recordKey),
+                event.prescribedBy(), AlertSeverity.HIGH, false, event.taskPublicId(), occurredAt(event.occurredAt(), null)));
+    }
+
     private void raiseOnce(AlertSpec spec) {
         if (alertRepository.existsBySourceEventId(spec.sourceEventId())) {
             log.info("Alert {} already raised — skipping duplicate", spec.sourceEventId());
@@ -167,6 +187,7 @@ public class AlertService {
                 alert.setSeverity(spec.severity());
                 alert.setRequiresAck(spec.requiresAck());
                 alert.setTaskPublicId(spec.taskPublicId());
+                alert.setRaisedBy(spec.raisedBy());
                 escalationLadder.start(alert);
                 alertRepository.saveAndFlush(alert);
                 alertPublisher.publishAfterCommit(AlertMessage.of(AlertMessage.ALERT_RAISED, alert, spec.occurredAt()));

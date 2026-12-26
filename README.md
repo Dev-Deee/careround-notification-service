@@ -10,6 +10,7 @@ Kafka consumer that turns CareRound events into notifications. HTTP 8087 (actuat
 | `PATIENT_EMERGENCY_DECLARED` | Also saves an `Alert` and publishes `ALERT_RAISED` to Redis for realtime-service (below). |
 | `PATIENT_EMERGENCY_RESOLVED` | No SMS: publishes `ALERT_RESOLVED` to Redis and stops the emergency alert's escalation. |
 | `MEDICATION_OVERDUE` | Two **targeted** CRITICAL alerts (must be acknowledged): the prescriber, and the ward's active charge nurse. No SMS/email. |
+| `MEDICATION_NOT_GIVEN` | One HIGH **targeted** alert to the doctor who ordered it: refused, or stopped by someone else. In the app only; it does not climb. |
 | `TASK_OVERDUE` | One HIGH **ward** alert (must be acknowledged). No SMS/email. |
 | `MEDICATION_ADMINISTERED` | One **targeted** INFO alert to the prescriber (`requiresAck=false`), and stops the escalation of the task's overdue alerts. No SMS/email. |
 | `TASK_COMPLETED` | (care-task: a task that had gone OVERDUE completed) Stops the escalation of its `TASK_OVERDUE` alert. No alert, no SMS/email. |
@@ -60,7 +61,7 @@ and `alerts_severity_check` with the enums and logs **ERROR** with the exact SQL
 not blocked). Databases created before Phase 10a need, once:
 
 ```sql
-ALTER TABLE alerts DROP CONSTRAINT IF EXISTS alerts_type_check, ADD CONSTRAINT alerts_type_check CHECK (type IN ('PATIENT_EMERGENCY_DECLARED', 'MEDICATION_OVERDUE', 'ACUITY_ESCALATION', 'STAFF_REACHABILITY_NUDGE', 'TASK_OVERDUE', 'MEDICATION_ADMINISTERED')), DROP CONSTRAINT IF EXISTS alerts_severity_check, ADD CONSTRAINT alerts_severity_check CHECK (severity IN ('CRITICAL', 'HIGH', 'INFO'));
+ALTER TABLE alerts DROP CONSTRAINT IF EXISTS alerts_type_check, ADD CONSTRAINT alerts_type_check CHECK (type IN ('PATIENT_EMERGENCY_DECLARED', 'MEDICATION_OVERDUE', 'ACUITY_ESCALATION', 'STAFF_REACHABILITY_NUDGE', 'TASK_OVERDUE', 'MEDICATION_ADMINISTERED', 'MEDICATION_NOT_GIVEN')), DROP CONSTRAINT IF EXISTS alerts_severity_check, ADD CONSTRAINT alerts_severity_check CHECK (severity IN ('CRITICAL', 'HIGH', 'INFO'));
 ```
 
 Message (`schemaVersion: 1`, additive only, ids only):
@@ -92,6 +93,7 @@ acknowledgedAsAdmin, escalationLevel, resolvedAt`).
 |---|---|---|
 | `GET /api/v1/wards/{wardId}/alerts?since=<ISO-8601>&unacknowledgedOnly=<bool>` | DOCTOR/NURSE of that ward (token `assignedWardId`), ADMIN any ward | **ward alerts only** (`targetUserId` null), newest first, max 200, default last 24 h. How a tablet recovers alerts it missed (Redis keeps nothing) |
 | `GET /api/v1/alerts/mine?since=&unacknowledgedOnly=` | any DOCTOR/NURSE/ADMIN | the caller's own targeted alerts, same window and cap. How a doctor who was offline recovers a medication alert |
+| `GET /api/v1/alerts/emergency/{episodeId}` | whoever declared it (any ward), DOCTOR/NURSE of its ward, ADMIN | `{raised, alertId, raisedAt, wardKnown, acknowledgedBy/At, adminAnsweredBy/At, chargeNurseAlertedAt, administratorsAlertedAt, resolvedAt}`; `raised: false` while there is no alert |
 | `GET /api/v1/alerts/unresolved-ward` | ADMIN | alerts with `wardUnresolved=true`, not acknowledged |
 | `POST /api/v1/alerts/{publicId}/acknowledge` | ward alert: DOCTOR/NURSE of the alert's ward, ADMIN (only ADMIN when it has no ward). Targeted alert: only its target, or ADMIN (stored as `acknowledgedAsAdmin=true`, logged `AUDIT admin …`); anyone else 403. `requiresAck=false` alerts can be acknowledged too (dismiss) | first ack records who/when, `escalationState=ACKNOWLEDGE`, publishes `ALERT_ACKNOWLEDGED`, for the alert and for its level-1 copy / original; a repeat returns the original ack and publishes nothing. Unknown → 404 |
 
@@ -112,6 +114,12 @@ once, makes one copy and one `Escalation`, and stops for both.
   or ward-service does not answer. The last three log WARN.
 - **Acknowledging any alert of the event stops its ladder** and resolves the OPEN automatic escalation (`resolvedBy` =
   who acknowledged, `resolvedAutomatically=true`). Manual escalations stay open.
+- **An administrator's answer to an emergency is not the ward's.** It sets `adminAnsweredBy/At` ("An administrator is phoning the ward"),
+  stops the climb and closes the escalation, and sends `ALERT_ADMIN_ANSWERED` (to the ward, the charge nurse's copy, and with
+  `escalatedAlertId` the admins). `acknowledgedAt` stays null and the ward goes on ringing until a doctor or nurse there answers. Only
+  an emergency without a known ward is acknowledged by an admin, since no ward sees it.
+- **Charge changes hands:** every 15 s (`app.escalation.charge-handover-ms`) unanswered alerts of a ward's charge nurse go to whoever
+  holds charge now: `ALERT_REASSIGNED` to the old holder, `ALERT_RAISED` to the new one.
 - **An original and its level-1 copy acknowledge each other**: same actor and time on both, one `ALERT_ACKNOWLEDGED`
   each, and neither overwrites an earlier acknowledgement. The other recipient's alert is **not** marked.
 - **Handled events stop it too**, at any level: `PATIENT_EMERGENCY_RESOLVED` (matched by episode id in the record key),
