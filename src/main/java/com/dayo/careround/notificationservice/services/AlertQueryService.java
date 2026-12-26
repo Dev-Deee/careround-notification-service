@@ -58,6 +58,18 @@ public class AlertQueryService {
         return alerts.stream().map(AlertMapper::toResponse).toList();
     }
 
+    /** Every alert of the ward that still waits for an answer. The day's list leaves out what is older, or beyond its cap. */
+    @Transactional(readOnly = true)
+    public List<AlertResponse> getOpenWardAlerts(UUID wardId, CareRoundPrincipal caller) {
+        requireWardAccess(wardId, caller);
+        return alertRepository.findOpenOfWard(wardId, PageRequest.of(0, MAX_RESULTS)).stream().map(AlertMapper::toResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AlertResponse> getMyOpenAlerts(CareRoundPrincipal caller) {
+        return alertRepository.findOpenOfUser(caller.userId(), PageRequest.of(0, MAX_RESULTS)).stream().map(AlertMapper::toResponse).toList();
+    }
+
     // The caller's own targeted alerts (how an offline doctor recovers what was pushed to /topic/users/{id}).
     // Same window and cap as the ward replay.
     @Transactional(readOnly = true)
