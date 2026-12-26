@@ -34,7 +34,9 @@ public class AlertController {
             @PathVariable UUID wardId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant since,
             @RequestParam(defaultValue = "false") boolean unacknowledgedOnly,
+            @RequestParam(defaultValue = "false") boolean openOnly, // waiting for an answer, however old; ignores the other two
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        if (openOnly) return ResponseEntity.ok(alertQueryService.getOpenWardAlerts(wardId, principal));
         return ResponseEntity.ok(alertQueryService.getWardAlerts(wardId, since, unacknowledgedOnly, principal));
     }
 
@@ -44,7 +46,9 @@ public class AlertController {
     public ResponseEntity<List<AlertResponse>> getMyAlerts(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant since,
             @RequestParam(defaultValue = "false") boolean unacknowledgedOnly,
+            @RequestParam(defaultValue = "false") boolean openOnly, // waiting for an answer, however old; ignores the other two
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        if (openOnly) return ResponseEntity.ok(alertQueryService.getMyOpenAlerts(principal));
         return ResponseEntity.ok(alertQueryService.getMyAlerts(since, unacknowledgedOnly, principal));
     }
 

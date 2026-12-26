@@ -58,6 +58,19 @@ public interface AlertRepository extends JpaRepository<Alert, UUID> {
 
     List<Alert> findByTargetUserIdAndCreatedAtGreaterThanEqualAndAcknowledgedAtIsNullOrderByCreatedAtDesc(UUID targetUserId, Instant since, Pageable page);
 
+    // Still waiting for an answer, however old, the most serious first (null requiresAck = rows from before that column).
+    @Query("""
+            select a from Alert a where a.wardId = :ward and a.targetUserId is null and a.acknowledgedAt is null and a.resolvedAt is null
+            and (a.requiresAck is null or a.requiresAck = true)
+            order by case when a.severity is null or a.severity = com.dayo.careround.notificationservice.data.models.enums.AlertSeverity.CRITICAL then 0 else 1 end, a.createdAt desc""")
+    List<Alert> findOpenOfWard(@Param("ward") UUID ward, Pageable page);
+
+    @Query("""
+            select a from Alert a where a.targetUserId = :user and a.acknowledgedAt is null and a.resolvedAt is null
+            and (a.requiresAck is null or a.requiresAck = true)
+            order by case when a.severity is null or a.severity = com.dayo.careround.notificationservice.data.models.enums.AlertSeverity.CRITICAL then 0 else 1 end, a.createdAt desc""")
+    List<Alert> findOpenOfUser(@Param("user") UUID user, Pageable page);
+
     List<Alert> findByWardUnresolvedTrueAndAcknowledgedAtIsNullOrderByCreatedAtDesc(Pageable page);
 
     // Alerts whose ladder is still open (null requiresAck/escalationLevel = rows from before those columns), within the

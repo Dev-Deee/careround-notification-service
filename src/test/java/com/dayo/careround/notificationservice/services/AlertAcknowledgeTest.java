@@ -61,6 +61,12 @@ class AlertAcknowledgeTest {
     }
 
     @Test
+    void openAlertsOfAnotherWardAreDenied() {
+        assertThatThrownBy(() -> service.getOpenWardAlerts(UUID.randomUUID(), who(doctor, "DOCTOR", ward))).isInstanceOf(AccessDeniedException.class);
+        assertThat(service.getOpenWardAlerts(ward, who(doctor, "DOCTOR", ward))).isEmpty();
+    }
+
+    @Test
     void someoneElseOnTheSameWardIsDenied() {
         Alert a = targeted(true);
         assertThatThrownBy(() -> service.acknowledge(a.getPublicId(), who(UUID.randomUUID(), "NURSE", ward)))

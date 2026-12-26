@@ -92,6 +92,7 @@ acknowledgedAsAdmin, escalationLevel, resolvedAt`).
 | Endpoint | Who | |
 |---|---|---|
 | `GET /api/v1/wards/{wardId}/alerts?since=<ISO-8601>&unacknowledgedOnly=<bool>` | DOCTOR/NURSE of that ward (token `assignedWardId`), ADMIN any ward | **ward alerts only** (`targetUserId` null), newest first, max 200, default last 24 h. How a tablet recovers alerts it missed (Redis keeps nothing) |
+| the two lists here with `?openOnly=true` | as each | every alert that still waits for an answer (not acknowledged, not resolved, `requiresAck`), **however old**, most serious first, max 200; the other parameters are ignored. A tablet reads this next to the list of the day, so that nothing unanswered goes silent |
 | `GET /api/v1/alerts/mine?since=&unacknowledgedOnly=` | any DOCTOR/NURSE/ADMIN | the caller's own targeted alerts, same window and cap. How a doctor who was offline recovers a medication alert |
 | `GET /api/v1/alerts/emergency/{episodeId}` | whoever declared it (any ward), DOCTOR/NURSE of its ward, ADMIN | `{raised, alertId, raisedAt, wardKnown, acknowledgedBy/At, adminAnsweredBy/At, chargeNurseAlertedAt, administratorsAlertedAt, resolvedAt}`; `raised: false` while there is no alert |
 | `GET /api/v1/alerts/unresolved-ward` | ADMIN | alerts with `wardUnresolved=true`, not acknowledged |
