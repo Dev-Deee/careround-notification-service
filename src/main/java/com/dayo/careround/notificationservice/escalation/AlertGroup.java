@@ -88,7 +88,8 @@ public class AlertGroup {
                 && originals().stream().anyMatch(a -> a.getAdminAnsweredAt() != null);
     }
 
+    // One taken back unanswered, because charge had moved on, no longer reaches them.
     public boolean hasRecipient(UUID userId) {
-        return alerts.stream().anyMatch(a -> userId.equals(a.getTargetUserId()));
+        return alerts.stream().anyMatch(a -> userId.equals(a.getTargetUserId()) && (a.getResolvedAt() == null || a.getAcknowledgedAt() != null));
     }
 }

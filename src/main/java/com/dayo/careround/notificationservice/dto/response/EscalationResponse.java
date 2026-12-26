@@ -2,6 +2,7 @@ package com.dayo.careround.notificationservice.dto.response;
 
 import com.dayo.careround.notificationservice.data.models.enums.EscalationStatus;
 
+import com.dayo.careround.notificationservice.data.models.enums.AlertType;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -19,5 +20,6 @@ public record EscalationResponse(
         UUID resolvedBy,
         Instant resolvedAt,
         boolean resolvedAutomatically, // closed because the alert was acknowledged; resolvedBy acknowledged it
-        String resolutionNote
+        String resolutionNote,
+        AlertType alertType // what the alert is about, e.g. PATIENT_EMERGENCY_DECLARED; null for a TASK or ROUND, or an alert that is gone
 ) {}

@@ -136,4 +136,18 @@ class AnswersTest {
         assertThat(h.published(AlertMessage.ALERT_REASSIGNED)).singleElement().satisfies(m -> assertThat(m.targetUserId()).isEqualTo(h.chargeNurse));
         assertThat(h.published(AlertMessage.ALERT_RAISED)).noneMatch(m -> late.getPublicId().equals(m.alertId()) && next.equals(m.targetUserId()));
     }
+
+    @Test
+    void chargeThatComesBackBringsTheAlertBack() {
+        Alert first = h.raise("medication-overdue-1:charge", h.chargeNurse, true, h.ward);
+        UUID other = UUID.randomUUID();
+        Alert copy = h.raise("medication-overdue-1:charge", other, true, h.ward);
+        when(h.charge.activeChargeNurse(h.ward)).thenReturn(Optional.of(other));
+        h.handover.followCharge();
+        assertThat(first.getResolvedAt()).isNotNull();
+        when(h.charge.activeChargeNurse(h.ward)).thenReturn(Optional.of(h.chargeNurse));
+        h.handover.followCharge();
+        assertThat(copy.getResolvedAt()).isNull();
+        assertThat(copy.getTargetUserId()).isEqualTo(h.chargeNurse);
+    }
 }

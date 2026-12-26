@@ -166,7 +166,7 @@ alert is acknowledged. No next-of-kin message is sent for a discharge (needs the
 | Endpoint | Who | |
 |---|---|---|
 | `POST /api/v1/escalations` `{targetType: ALERT\|TASK\|ROUND, targetId, reason}` | the ward's active charge nurse, ADMIN | 201, OPEN, `ALERT_ESCALATED` to the admin topic. ALERT must exist (404) and its ward is the ward checked. **TASK and ROUND ids are stored unchecked**: from a nurse with their assigned ward, from an admin with the ward of the task or round (none, and a WARN, if it cannot be found). `reason` required, max 1000; never logged or published |
-| `GET /api/v1/escalations?status&wardId&page&size` | ADMIN all; active charge nurse: those they raised, and those of their ward's alerts | newest first, `{items,page,size,total}`, `size` 20 (max 100) |
+| `GET /api/v1/escalations?status&wardId&page&size` | ADMIN all; active charge nurse: those they raised, and those of their ward's alerts | newest first, `{items,page,size,total}`, `size` 20 (max 100). `alertType` says what an ALERT is about |
 | `PUT /api/v1/escalations/{publicId}/resolve` `{resolutionNote?}` | ADMIN | idempotent: a repeat returns the first resolution. Publishes nothing |
 
 Anyone else 403; ward-service unreachable 503 for nurses. `raisedBy` null = automatic (stored as the nil UUID because
