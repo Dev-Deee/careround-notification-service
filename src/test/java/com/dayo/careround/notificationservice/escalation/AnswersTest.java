@@ -106,7 +106,34 @@ class AnswersTest {
         h.acknowledge(a, h.nurse);
         assertThat(h.query.getEmergencyAlert(episode, covering).acknowledgedBy()).isEqualTo(h.nurse);
         assertThat(h.query.getEmergencyAlert(episode, new CareRoundPrincipal(h.nurse, "NURSE", null, h.ward)).raised()).isTrue();
-        assertThatThrownBy(() -> h.query.getEmergencyAlert(episode, new CareRoundPrincipal(UUID.randomUUID(), "NURSE", null, UUID.randomUUID())))
-                .isInstanceOf(AccessDeniedException.class);
+        // Another doctor covering the ward, whose tap found the emergency active already.
+        assertThat(h.query.getEmergencyAlert(episode, new CareRoundPrincipal(UUID.randomUUID(), "DOCTOR", null, UUID.randomUUID())).raised()).isTrue();
+    }
+
+    @Test
+    void anAdministratorsAnswerNeverLooksLikeTheWards() {
+        UUID episode = UUID.randomUUID();
+        Alert a = h.raise("emergency-declared-" + episode, null, true, null);
+        h.acknowledge(a, admin);
+        var seen = h.query.getEmergencyAlert(episode, new CareRoundPrincipal(h.doctor, "DOCTOR", null, h.ward));
+        assertThat(seen.wardKnown()).isFalse();
+        assertThat(seen.acknowledgedBy()).isNull();
+        assertThat(seen.acknowledgedAt()).isNull();
+        assertThat(seen.adminAnsweredBy()).isEqualTo(admin.userId());
+    }
+
+    @Test
+    void anAlertLeavesTheOldChargeNurseEvenIfTheNewOneHasACopyAlready() {
+        Alert late = h.raise("medication-overdue-1:charge", h.chargeNurse, true, h.ward);
+        UUID next = UUID.randomUUID();
+        Alert has = h.raise("medication-overdue-1:charge", next, true, h.ward); // the ladder ran before the change was seen
+        when(h.charge.activeChargeNurse(h.ward)).thenReturn(Optional.of(next));
+        h.handover.followCharge();
+        h.handover.followCharge();
+        assertThat(late.getResolvedAt()).isNotNull();
+        assertThat(late.getTargetUserId()).isEqualTo(h.chargeNurse);
+        assertThat(has.getResolvedAt()).isNull();
+        assertThat(h.published(AlertMessage.ALERT_REASSIGNED)).singleElement().satisfies(m -> assertThat(m.targetUserId()).isEqualTo(h.chargeNurse));
+        assertThat(h.published(AlertMessage.ALERT_RAISED)).noneMatch(m -> late.getPublicId().equals(m.alertId()) && next.equals(m.targetUserId()));
     }
 }

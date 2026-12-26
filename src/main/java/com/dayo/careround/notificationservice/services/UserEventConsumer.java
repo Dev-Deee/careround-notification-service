@@ -69,10 +69,15 @@ public class UserEventConsumer {
                 return;
             }
 
-            String body = String.format("NEW_PASSWORD".equals(event.purpose())
+            boolean newPassword = "NEW_PASSWORD".equals(event.purpose());
+            String body = String.format(newPassword
                     ? "Choose a new password for CareRound here. If you did not ask for this, tell your administrator: %s"
                     : "Your activation link has been renewed: %s", activationUrl);
 
+            if (newPassword) { // opens an account that is in use: never in the log, whatever log-delivery-payload says
+                notificationService.sendSecret(IdempotencyKeys.fromRecord(record), NotificationChannel.EMAIL, event.email(), "user.verification_resent", body);
+                return;
+            }
             notificationService.send(
                     IdempotencyKeys.fromRecord(record),
                     NotificationChannel.EMAIL,

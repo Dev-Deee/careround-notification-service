@@ -194,7 +194,7 @@ public class ClinicalEventConsumer {
             NextOfKinVerificationResponse verification = nextOfKinClient.getVerification(event.verificationId());
             if (!verification.getFound()) {
                 notificationService.recordFailure(key, NotificationChannel.SMS, "", "NOK_VERIFICATION_REQUESTED",
-                        "the code expired, was used or replaced, or the contact revoked; staff can request a new one");
+                        "the code expired, was used or replaced, or the contact revoked; staff can request a new one", event.patientPublicId(), null);
                 return;
             }
             notificationService.sendSecret(key, NotificationChannel.SMS, verification.getPhone(), "NOK_VERIFICATION_REQUESTED",

@@ -58,9 +58,15 @@ public class ChargeAlertHandover {
             Alert alert = group.find(alertId).orElse(null);
             if (alert == null || alert.getAcknowledgedAt() != null || alert.getResolvedAt() != null
                     || !from.equals(alert.getTargetUserId()) || !AlertMapper.requiresAckOf(alert)) return;
-            if (group.hasRecipient(to)) return; // has an alert about the same event already
             Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
             AlertMessage gone = AlertMessage.of(AlertMessage.ALERT_REASSIGNED, alert, now);
+            if (group.hasRecipient(to)) { // has an alert about the same event already: this one only has to leave the old holder
+                alert.setResolvedAt(now);
+                alerts.save(alert);
+                publisher.publishAfterCommit(gone);
+                log.info("AUDIT alert {} of ward {} taken from {}: {} has one about the same event", alertId, alert.getWardId(), from, to);
+                return;
+            }
             alert.setTargetUserId(to);
             alerts.save(alert);
             publisher.publishAfterCommit(gone); // takes it off the old holder's screen

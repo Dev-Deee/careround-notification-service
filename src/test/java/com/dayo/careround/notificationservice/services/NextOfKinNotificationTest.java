@@ -50,7 +50,7 @@ class NextOfKinNotificationTest {
     void aCodeThatIsNoLongerValidIsRecordedNotSent() throws Exception {
         when(kin.getVerification(id)).thenReturn(NextOfKinVerificationResponse.getDefaultInstance());
         consumer.handleNokVerificationRequested(verification());
-        verify(notifications).recordFailure(eq("k"), any(), eq(""), any(), contains("expired"));
+        verify(notifications).recordFailure(eq("k"), any(), eq(""), any(), contains("expired"), any(), any());
         verify(notifications, never()).sendSecret(any(), any(), any(), any(), any());
     }
 

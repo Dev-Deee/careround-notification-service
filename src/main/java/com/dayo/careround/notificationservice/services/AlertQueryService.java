@@ -107,6 +107,10 @@ public class AlertQueryService {
         Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
         // Only the first acknowledgement of an event that had reached the admins closes it for them, under the id they know.
         UUID closes = group.stopped().isEmpty() || group.onlyAdminAnswered() ? group.escalatedAlertId() : null;
+        if ("ADMIN".equals(caller.role()) && alert.getType() == AlertType.PATIENT_EMERGENCY_DECLARED) { // no ward knows of it
+            alert.setAdminAnsweredBy(caller.userId());
+            alert.setAdminAnsweredAt(at);
+        }
         markAcknowledged(alert, caller, at, closes);
         // An original and its level-1 copy are the same alert to two people: acknowledging one acknowledges the other.
         // Siblings (another recipient's alert for the same event) are not marked; only the ladder stops for them.
@@ -137,7 +141,10 @@ public class AlertQueryService {
         return AlertMapper.toResponse(alert);
     }
 
-    /** For the person who declared the emergency, whatever their ward, and for the ward itself. */
+    /**
+     * For whoever declared the emergency, whatever their ward, and for anyone who then finds it active already: ids and times
+     * only, for an episode they must know. Acknowledged means by the ward: an administrator's answer is kept apart, always.
+     */
     @Transactional(readOnly = true)
     public EmergencyAlertResponse getEmergencyAlert(UUID episodeId, CareRoundPrincipal caller) {
         String key = EmergencyStatusClient.keyOf(episodeId);
@@ -145,11 +152,12 @@ public class AlertQueryService {
         if (alert == null) {
             return new EmergencyAlertResponse(episodeId, false, null, null, false, null, null, null, null, null, null, null);
         }
-        if (!caller.userId().equals(alert.getRaisedBy())) requireWardAccess(alert.getWardId(), caller);
+        boolean byTheWard = alert.getWardId() != null;
         Instant charge = alertRepository.findBySourceEventId(key + AlertGroup.LEVEL_1_SUFFIX).map(Alert::getCreatedAt).orElse(null);
         Instant admins = escalationRepository.findFirstBySourceEventAndAutomaticTrue(key).map(Escalation::getCreatedAt).orElse(null);
         return new EmergencyAlertResponse(episodeId, true, alert.getPublicId(), alert.getCreatedAt(), alert.getWardId() != null,
-                alert.getAcknowledgedBy(), alert.getAcknowledgedAt(), alert.getAdminAnsweredBy(), alert.getAdminAnsweredAt(),
+                byTheWard ? alert.getAcknowledgedBy() : null, byTheWard ? alert.getAcknowledgedAt() : null,
+                alert.getAdminAnsweredBy(), alert.getAdminAnsweredAt(),
                 charge, admins, alert.getResolvedAt());
     }
 
